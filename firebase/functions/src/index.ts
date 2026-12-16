@@ -1,5 +1,5 @@
 import { initializeApp } from "firebase-admin/app";
-import { getFirestore, Timestamp, FieldValue } from "firebase-admin/firestore";
+import { getFirestore, Timestamp, FieldValue, type Query } from "firebase-admin/firestore";
 import { getMessaging } from "firebase-admin/messaging";
 import { onDocumentCreated } from "firebase-functions/v2/firestore";
 import { onSchedule } from "firebase-functions/v2/scheduler";
@@ -149,68 +149,49 @@ export const convertPastEventSignups = onSchedule(
   }
 );
 
+async function deleteQueryDocuments(query: Query): Promise<void> {
+  const page = query.limit(400);
+  while (true) {
+    const snapshot = await page.get();
+    if (snapshot.empty) return;
+
+    const batch = db.batch();
+    for (const doc of snapshot.docs) {
+      batch.delete(doc.ref);
+    }
+    await batch.commit();
+    if (snapshot.size < 400) return;
+  }
+}
+
 export const deleteMyAccountData = onCall(async (request) => {
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "Нужно быть авторизованным");
   }
   const uid = request.auth.uid;
 
-  await db.recursiveDelete(db.collection("participants").doc(uid));
-  await db.collection("PublicProfiles").doc(uid).delete().catch(() => undefined);
-
   try {
-    const contactSnapshots = await Promise.all([
-      db.collection("ContactRequests").where("fromUid", "==", uid).get(),
-      db.collection("ContactRequests").where("toUid", "==", uid).get(),
-    ]);
-    const contactBatch = db.batch();
-    for (const snapshot of contactSnapshots) {
-      snapshot.docs.forEach((doc) => contactBatch.delete(doc.ref));
-    }
-    await contactBatch.commit();
+    const contacts = db.collection("ContactRequests");
+    await deleteQueryDocuments(contacts.where("fromUid", "==", uid));
+    await deleteQueryDocuments(contacts.where("toUid", "==", uid));
+    await deleteQueryDocuments(db.collection("CertificateRequests").where("participantUid", "==", uid));
+    await deleteQueryDocuments(db.collectionGroup("comments").where("authorUid", "==", uid));
+    await deleteQueryDocuments(db.collection("deviceTokens").where("userId", "==", uid));
+
+    await getStorage().bucket().file(`participant_photos/${uid}.jpg`).delete({ ignoreNotFound: true });
+    await db.collection("PublicProfiles").doc(uid).delete();
+    await db.recursiveDelete(db.collection("participants").doc(uid));
+
+    // Keep the user authenticated until cleanup finishes so a failed operation can be retried.
+    await getAuth().deleteUser(uid).catch((error: unknown) => {
+      if (!(error instanceof Error && "code" in error && error.code === "auth/user-not-found")) {
+        throw error;
+      }
+    });
   } catch (error) {
-    logger.error(`deleteMyAccountData: не удалось удалить ContactRequests для ${uid}`, error);
+    logger.error("deleteMyAccountData: не удалось завершить удаление", { uid, error });
+    throw new HttpsError("internal", "Не удалось полностью удалить аккаунт. Попробуйте ещё раз.");
   }
-
-  try {
-    const certificateSnapshot = await db
-      .collection("CertificateRequests")
-      .where("participantUid", "==", uid)
-      .get();
-    const certificateBatch = db.batch();
-    certificateSnapshot.docs.forEach((doc) => certificateBatch.delete(doc.ref));
-    await certificateBatch.commit();
-  } catch (error) {
-    logger.error(`deleteMyAccountData: не удалось удалить CertificateRequests для ${uid}`, error);
-  }
-
-  try {
-    const commentsSnapshot = await db
-      .collectionGroup("comments")
-      .where("authorUid", "==", uid)
-      .get();
-    const commentsBatch = db.batch();
-    commentsSnapshot.docs.forEach((doc) => commentsBatch.delete(doc.ref));
-    await commentsBatch.commit();
-  } catch (error) {
-    logger.error(`deleteMyAccountData: не удалось удалить комментарии для ${uid}`, error);
-  }
-
-  try {
-    const deviceTokenSnapshot = await db
-      .collection("deviceTokens")
-      .where("userId", "==", uid)
-      .get();
-    const deviceTokenBatch = db.batch();
-    deviceTokenSnapshot.docs.forEach((doc) => deviceTokenBatch.delete(doc.ref));
-    await deviceTokenBatch.commit();
-  } catch (error) {
-    logger.error(`deleteMyAccountData: не удалось удалить deviceTokens для ${uid}`, error);
-  }
-
-  await getStorage().bucket().file(`participant_photos/${uid}.jpg`).delete().catch(() => undefined);
-
-  await getAuth().deleteUser(uid);
 
   logger.info(`deleteMyAccountData: аккаунт и данные участника ${uid} удалены`);
   return { success: true };

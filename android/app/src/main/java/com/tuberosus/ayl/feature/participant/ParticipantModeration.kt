@@ -23,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -72,7 +73,7 @@ internal fun QuizQuestionsAdminDialog(uid: String, onClose: () -> Unit) {
 private fun ModerationDialog(uid: String, section: ModerationSection, onClose: () -> Unit) {
     val db = remember { FirebaseFirestore.getInstance() }
     val scope = rememberCoroutineScope()
-    var version by remember(section) { mutableStateOf(0) }
+    var version by remember(section) { mutableIntStateOf(0) }
     var busy by remember(section) { mutableStateOf(false) }
     var failed by remember(section) { mutableStateOf(false) }
     var confirm by remember(section) { mutableStateOf<ModerationAction?>(null) }

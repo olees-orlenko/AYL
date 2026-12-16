@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -37,7 +38,7 @@ internal fun PastEventsScreen(isAdmin: Boolean, onBack: () -> Unit, onAccount: (
     var city by rememberSaveable(uid) { mutableStateOf("") }
     var from by rememberSaveable(uid) { mutableStateOf<Long?>(null) }
     var to by rememberSaveable(uid) { mutableStateOf<Long?>(null) }
-    var version by remember(uid) { mutableStateOf(0) }
+    var version by remember(uid) { mutableIntStateOf(0) }
     BackHandler(enabled = selectedId != null && !editing) { selectedId = null }
     val accountId = uid
     if (accountId == null) {
@@ -149,12 +150,12 @@ private fun QuizPlay(questions: List<QuizQuestion>, data: ParticipantData, uid: 
         Text("В квизе пока нет вопросов")
         return
     }
-    var index by rememberSaveable { mutableStateOf(0) }
+    var index by rememberSaveable { mutableIntStateOf(0) }
     var choice by rememberSaveable { mutableStateOf<Int?>(null) }
-    var score by rememberSaveable { mutableStateOf(0) }
+    var score by rememberSaveable { mutableIntStateOf(0) }
     var saved by rememberSaveable { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
-    var attempt by rememberSaveable { mutableStateOf(0) }
+    var attempt by rememberSaveable { mutableIntStateOf(0) }
     val question = questions.getOrNull(index)
     val finished = question == null
 

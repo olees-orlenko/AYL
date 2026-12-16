@@ -1,5 +1,6 @@
 package com.tuberosus.ayl.app
 
+import androidx.core.content.edit
 import android.os.Bundle
 import android.content.Intent
 import androidx.activity.ComponentActivity
@@ -52,7 +53,7 @@ class MainActivity : ComponentActivity() {
                     onNotificationHandled = { notificationNewsId = null },
                     onThemeToggle = {
                         darkTheme = !darkTheme
-                        preferences.edit().putBoolean("darkTheme", darkTheme).apply()
+                        preferences.edit { putBoolean("darkTheme", darkTheme) }
                     }
                 )
             }

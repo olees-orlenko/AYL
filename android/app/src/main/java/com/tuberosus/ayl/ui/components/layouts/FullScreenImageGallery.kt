@@ -182,7 +182,7 @@ private fun FullScreenImage(
     var zoom by remember(imageUrl) { mutableFloatStateOf(1f) }
     var offset by remember(imageUrl) { mutableStateOf(Offset.Zero) }
     var size by remember { mutableStateOf(IntSize.Zero) }
-    val transform = rememberTransformableState { zoomChange, pan, _ ->
+    val transform = rememberTransformableState { _, zoomChange, pan, _ ->
         val next = (zoom * zoomChange).coerceIn(1f, 4f)
         val horizontal = size.width * (next - 1f) / 2f
         val vertical = size.height * (next - 1f) / 2f

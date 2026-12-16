@@ -1,7 +1,7 @@
 package com.tuberosus.ayl.feature.news.news_details
 
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.background
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -92,13 +92,7 @@ fun NewsDetailsScreen(
     isAdmin: Boolean = false,
 ) {
     val scrollState = rememberScrollState()
-    val progress = (scrollState.value / 120f).coerceIn(0f, 1f)
-
-    val appBarColor = lerp(
-        Color.Transparent,
-        MaterialTheme.colorScheme.background,
-        progress
-    )
+    val background = MaterialTheme.colorScheme.background
 
     Box(
         modifier = Modifier
@@ -127,7 +121,10 @@ fun NewsDetailsScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(appBarColor),
+                .drawBehind {
+                    val progress = (scrollState.value / 120f).coerceIn(0f, 1f)
+                    drawRect(lerp(Color.Transparent, background, progress))
+                },
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(

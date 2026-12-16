@@ -12,6 +12,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -104,7 +105,7 @@ internal fun ContactRequestSection(uid: String, targetId: String, targetName: St
     val scope = rememberCoroutineScope()
     val db = remember { FirebaseFirestore.getInstance() }
     val requests = db.collection("ContactRequests")
-    var version by remember(uid, targetId) { mutableStateOf(0) }
+    var version by remember(uid, targetId) { mutableIntStateOf(0) }
     var busy by remember(uid, targetId) { mutableStateOf(false) }
     var failed by remember(uid, targetId) { mutableStateOf(false) }
     RemoteContent("$uid/${targetId}/$version", "Не удалось загрузить статус запроса", {
