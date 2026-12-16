@@ -35,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -208,14 +209,14 @@ private fun AdminAccount(data: ParticipantData, uid: String) {
 @Composable
 private fun ParticipantProfile(data: ParticipantData, uid: String, profileRevision: Int) {
     var deleting by remember(uid) { mutableStateOf(false) }
-    var reload by remember(uid, profileRevision) { mutableStateOf(0) }
+    var reload by remember(uid, profileRevision) { mutableIntStateOf(0) }
     RemoteContent("$uid/$profileRevision/$reload", "Не удалось загрузить профиль", { data.profile(uid) }) { profile ->
         var name by rememberSaveable(uid) { mutableStateOf(profile.getString("name").orEmpty()) }
         var phone by rememberSaveable(uid) { mutableStateOf(profile.getString("phone").orEmpty()) }
         var role by rememberSaveable(uid) {
             mutableStateOf(profile.getString("role")?.takeIf { it in registrationRoles } ?: "unspecified")
         }
-        var historyVersion by remember(uid) { mutableStateOf(0) }
+        var historyVersion by remember(uid) { mutableIntStateOf(0) }
         var history by remember(uid) { mutableStateOf<List<DocumentSnapshot>?>(null) }
         var historyFailed by remember(uid) { mutableStateOf(false) }
         var editing by rememberSaveable(uid) { mutableStateOf(false) }
@@ -487,7 +488,7 @@ internal fun <T : Any> RemoteContent(
 ) {
     var result by remember(key) { mutableStateOf<T?>(null) }
     var failed by remember(key) { mutableStateOf(false) }
-    var attempt by remember(key) { mutableStateOf(0) }
+    var attempt by remember(key) { mutableIntStateOf(0) }
     androidx.compose.runtime.LaunchedEffect(key, attempt) {
         failed = false
         try {

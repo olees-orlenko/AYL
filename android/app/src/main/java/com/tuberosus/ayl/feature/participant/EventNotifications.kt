@@ -1,5 +1,6 @@
 package com.tuberosus.ayl.feature.participant
 
+import androidx.core.content.edit
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -47,7 +48,7 @@ internal fun EventNotifications(uid: String?, data: ParticipantData) {
         val key = pendingKey ?: return
         if (!preferences.contains(key)) return
         data.saveEventNotificationConsent(account, preferences.getBoolean(key, false))
-        preferences.edit().remove(key).apply()
+        preferences.edit { remove(key) }
         pending = false
     }
 
@@ -59,9 +60,10 @@ internal fun EventNotifications(uid: String?, data: ParticipantData) {
                 val messaging = FirebaseMessaging.getInstance()
                 if (subscribe) messaging.subscribeToTopic(EVENT_TOPIC).await()
                 else messaging.unsubscribeFromTopic(EVENT_TOPIC).await()
-                val changes = preferences.edit().putBoolean("enabled", subscribe)
-                if (pendingKey != null) changes.putBoolean(pendingKey, subscribe)
-                changes.apply()
+                preferences.edit {
+                    putBoolean("enabled", subscribe)
+                    if (pendingKey != null) putBoolean(pendingKey, subscribe)
+                }
                 enabled = subscribe
                 pending = pendingKey != null
                 syncConsent()

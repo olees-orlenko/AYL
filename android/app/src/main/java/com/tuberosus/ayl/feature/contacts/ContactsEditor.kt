@@ -2,7 +2,7 @@ package com.tuberosus.ayl.feature.contacts
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -28,7 +28,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 internal fun Context.openContact(action: String, value: String) {
-    val uri = Uri.parse(value.trim())
+    val uri = value.trim().toUri()
     val valid = when (action) {
         Intent.ACTION_SENDTO -> uri.scheme == "mailto" && !uri.schemeSpecificPart.isNullOrBlank()
         Intent.ACTION_DIAL -> uri.scheme == "tel" && !uri.schemeSpecificPart.isNullOrBlank()
@@ -46,7 +46,7 @@ internal fun Context.openContact(action: String, value: String) {
 }
 
 private fun isWebLink(value: String): Boolean {
-    val uri = Uri.parse(value.trim())
+    val uri = value.trim().toUri()
     return uri.scheme?.lowercase() in listOf("http", "https") && !uri.host.isNullOrBlank()
 }
 
@@ -77,7 +77,7 @@ internal fun ContactsEditor(
     save: suspend (Map<String, String>) -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    var values by rememberSaveable { mutableStateOf(ArrayList(initial.values)) }
+    var values by rememberSaveable { mutableStateOf<List<String>>(ArrayList(initial.values)) }
     var failed by rememberSaveable { mutableStateOf(false) }
     var saving by androidx.compose.runtime.remember { mutableStateOf(false) }
     val current = initial.keys.zip(values.map(String::trim)).toMap()

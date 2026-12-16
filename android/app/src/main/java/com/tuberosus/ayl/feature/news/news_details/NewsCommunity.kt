@@ -215,7 +215,7 @@ internal fun NewsCommunity(post: News, isAdmin: Boolean) {
                             comments.orderBy("createdAt", Query.Direction.DESCENDING)
                                 .limit(COMMENTS_PAGE_SIZE).get().await().documents
                         }) { firstPage ->
-                            var records by remember(firstPage) { mutableStateOf(firstPage) }
+                            var records by remember(firstPage) { mutableStateOf<List<DocumentSnapshot>>(firstPage) }
                             var hasMore by remember(firstPage) { mutableStateOf(firstPage.size.toLong() == COMMENTS_PAGE_SIZE) }
                             var loadingMore by remember(firstPage) { mutableStateOf(false) }
                             var olderError by remember(firstPage) { mutableStateOf(false) }

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- These releases require API 24. Remove the matching exception when minSdk rises to 24. -->
+    <issue id="GradleDependency">
+        <ignore regexp="A newer version of androidx.compose:compose-bom than .* is available: 2026\.12\.00" />
+        <ignore regexp="A newer version of androidx.navigation:navigation-compose than .* is available: 2\.10\.2" />
+        <ignore regexp="A newer version of com.google.firebase:firebase-bom than .* is available: 35\.3\.0" />
+    </issue>
+    <issue id="NewerVersionAvailable">
+        <ignore regexp="A newer version of io.coil-kt.coil3:coil-(compose|network-okhttp) than .* is available: 3\.7\.0" />
+    </issue>
+</lint>

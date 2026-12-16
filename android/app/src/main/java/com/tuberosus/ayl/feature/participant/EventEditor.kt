@@ -1,5 +1,6 @@
 package com.tuberosus.ayl.feature.participant
 
+import androidx.compose.runtime.mutableLongStateOf
 import android.app.DatePickerDialog
 import android.content.res.Configuration
 import android.view.ContextThemeWrapper
@@ -93,7 +94,7 @@ internal fun EventEditor(uid: String, event: DocumentSnapshot?, onClose: () -> U
     val id = rememberSaveable(key) { event?.id ?: db.collection("Events").document().id }
     var title by rememberSaveable(key) { mutableStateOf(event?.getString("title").orEmpty()) }
     var city by rememberSaveable(key) { mutableStateOf(event?.getString("city").orEmpty()) }
-    var date by rememberSaveable(key) { mutableStateOf(event?.getDate("eventDate")?.time ?: System.currentTimeMillis()) }
+    var date by rememberSaveable(key) { mutableLongStateOf(event?.getDate("eventDate")?.time ?: System.currentTimeMillis()) }
     var type by rememberSaveable(key) { mutableStateOf(event?.getString("type") ?: "conference") }
     var people by remember(key) { mutableStateOf(eventPeopleFields.mapValues { (field, _) -> event?.getString(field).orEmpty() }) }
     var cover by remember(key) { mutableStateOf<Uri?>(null) }

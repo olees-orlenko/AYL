@@ -1,5 +1,6 @@
 package com.tuberosus.ayl.app
 
+import androidx.core.content.edit
 import android.content.Context
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
@@ -28,6 +29,9 @@ internal object PushTokenRegistration {
         if (uid.isNotBlank()) fields["userId"] = uid
         // Replace the document so a signed-out device is no longer tied to the previous account.
         FirebaseFirestore.getInstance().collection("deviceTokens").document(token).set(fields).await()
-        preferences.edit().putString("registered_token", token).putString("registered_uid", uid).apply()
+        preferences.edit {
+            putString("registered_token", token)
+            putString("registered_uid", uid)
+        }
     }
 }

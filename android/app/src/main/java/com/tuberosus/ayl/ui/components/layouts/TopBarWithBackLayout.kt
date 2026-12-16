@@ -19,8 +19,8 @@ import com.tuberosus.ayl.ui.theme.AYLTheme
 fun TopBarWithBackLayout(
     onBackClick: () -> Unit,
     title: String,
-    scrollState: ScrollState = rememberScrollState(),
     modifier: Modifier = Modifier,
+    scrollState: ScrollState = rememberScrollState(),
     content: @Composable ColumnScope.() -> Unit
 ) {
     Column(

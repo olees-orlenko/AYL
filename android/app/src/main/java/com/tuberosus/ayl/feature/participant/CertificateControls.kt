@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -53,7 +54,7 @@ internal fun CertificateControls(uid: String, items: List<DocumentSnapshot>, dat
     }.distinctBy { it.getString("newsId") }
     if (eligible.isEmpty()) return
 
-    var version by remember(uid) { mutableStateOf(0) }
+    var version by remember(uid) { mutableIntStateOf(0) }
     var busy by remember(uid) { mutableStateOf(false) }
     var failed by remember(uid) { mutableStateOf(false) }
     var certificate by remember(uid) { mutableStateOf<DocumentSnapshot?>(null) }

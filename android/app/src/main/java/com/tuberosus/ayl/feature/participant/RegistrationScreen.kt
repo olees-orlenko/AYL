@@ -1,5 +1,6 @@
 package com.tuberosus.ayl.feature.participant
 
+import androidx.compose.runtime.mutableLongStateOf
 import android.app.DatePickerDialog
 import android.util.Patterns
 import androidx.compose.foundation.layout.Arrangement
@@ -47,7 +48,7 @@ internal fun RegistrationScreen(onBack: () -> Unit, onRegistered: () -> Unit) {
     var email by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var birthMillis by rememberSaveable {
-        mutableStateOf(Calendar.getInstance().apply { add(Calendar.YEAR, -18) }.timeInMillis)
+        mutableLongStateOf(Calendar.getInstance().apply { add(Calendar.YEAR, -18) }.timeInMillis)
     }
     var terms by rememberSaveable { mutableStateOf(false) }
     var policy by rememberSaveable { mutableStateOf(false) }

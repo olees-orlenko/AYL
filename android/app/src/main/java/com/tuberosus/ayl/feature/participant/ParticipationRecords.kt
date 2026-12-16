@@ -1,5 +1,6 @@
 package com.tuberosus.ayl.feature.participant
 
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -137,7 +138,7 @@ private fun AddParticipationDialog(
 ) {
     val scope = rememberCoroutineScope()
     var title by rememberSaveable(uid) { mutableStateOf("") }
-    var date by rememberSaveable(uid) { mutableStateOf(System.currentTimeMillis()) }
+    var date by rememberSaveable(uid) { mutableLongStateOf(System.currentTimeMillis()) }
     var role by rememberSaveable(uid) { mutableStateOf("unspecified") }
     val id = rememberSaveable(uid) { UUID.randomUUID().toString() }
     var chooseRole by remember { mutableStateOf(false) }
