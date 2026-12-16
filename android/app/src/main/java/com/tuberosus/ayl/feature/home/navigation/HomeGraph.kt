@@ -1,5 +1,6 @@
 package com.tuberosus.ayl.feature.home.navigation
 
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.navigation.NavController
@@ -19,7 +20,7 @@ import com.tuberosus.ayl.feature.home.documents.DocumentsScreenRoot
 private const val PROFILE_REVISION = "participantProfileRevision"
 
 fun NavGraphBuilder.homeGraph(
-    isAdmin: Boolean,
+    adminUid: State<String?>,
     navController: NavController,
 ) {
     navigation<HomeGraphRoutes.Graph>(
@@ -44,7 +45,7 @@ fun NavGraphBuilder.homeGraph(
         dialog<HomeGraphRoutes.Account>(dialogProperties = DialogProperties(usePlatformDefaultWidth = false)) { entry ->
             val profileRevision by entry.savedStateHandle.getStateFlow(PROFILE_REVISION, 0).collectAsState()
             AccountScreen(
-                isAdmin = isAdmin,
+                adminUid = adminUid.value,
                 profileRevision = profileRevision,
                 onBack = { navController.popBackStack() },
                 onRegister = { navController.navigate(HomeGraphRoutes.Registration) }
@@ -65,14 +66,14 @@ fun NavGraphBuilder.homeGraph(
         }
         composable<HomeGraphRoutes.PastEvents> {
             PastEventsScreen(
-                isAdmin = isAdmin,
+                isAdmin = adminUid.value != null,
                 onBack = { navController.popBackStack() },
                 onAccount = { navController.navigate(HomeGraphRoutes.Account) }
             )
         }
         dialog<HomeGraphRoutes.Quiz>(dialogProperties = DialogProperties(usePlatformDefaultWidth = false)) {
             QuizScreen(
-                isAdmin = isAdmin,
+                isAdmin = adminUid.value != null,
                 onBack = { navController.popBackStack() },
                 onAccount = { navController.navigate(HomeGraphRoutes.Account) }
             )

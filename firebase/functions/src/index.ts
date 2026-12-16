@@ -220,6 +220,27 @@ export const banParticipant = onCall(async (request) => {
   return { success: true };
 });
 
+export const deleteBannedAuthorComments = onCall(async (request) => {
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "Нужно быть авторизованным");
+  }
+  if (!(await db.collection("admins").doc(request.auth.uid).get()).exists) {
+    throw new HttpsError("permission-denied", "Только администратор может удалять комментарии заблокированных авторов");
+  }
+  const uid = request.data?.uid;
+  if (typeof uid !== "string" || !uid.trim() || uid.includes("/") || uid === request.auth.uid) {
+    throw new HttpsError("invalid-argument", "Не передан корректный uid автора");
+  }
+  const participant = await db.collection("participants").doc(uid).get();
+  if (participant.get("isBanned") !== true) {
+    throw new HttpsError("failed-precondition", "Сначала заблокируйте аккаунт автора");
+  }
+
+  await deleteQueryDocuments(db.collectionGroup("comments").where("authorUid", "==", uid));
+  await deleteQueryDocuments(db.collection("CommentReports").where("commentAuthorUid", "==", uid));
+  return { success: true };
+});
+
 export const unbanParticipant = onCall(async (request) => {
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "Нужно быть авторизованным");

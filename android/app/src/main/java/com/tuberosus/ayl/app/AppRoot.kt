@@ -149,7 +149,7 @@ fun AppRoot(
     ) { paddingValues ->
         AppNavGraph(
             navHostController = navController,
-            isLoggedIn = isAdmin,
+            verifiedAdminUid = verifiedAdminUid.takeIf { it == uid },
             onItemUpdate = { bottomSheetType ->
                 showDialogType = bottomSheetType
             },

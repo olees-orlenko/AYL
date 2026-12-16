@@ -1,5 +1,6 @@
 package com.tuberosus.ayl.feature.contacts.navigation
 
+import androidx.compose.runtime.State
 import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
@@ -10,14 +11,14 @@ import com.tuberosus.ayl.feature.contacts.donation.DonationScreenRoot
 
 fun NavGraphBuilder.contactsGraph(
     navController: NavController,
-    isAdmin: Boolean
+    adminUid: State<String?>
 ) {
     navigation<ContactsGraphRoutes.Graph>(
         startDestination = ContactsGraphRoutes.ContactsHead
     ) {
         composable<ContactsGraphRoutes.ContactsHead> {
             ContactsHeadScreenRoot(
-                isAdmin = isAdmin,
+                isAdmin = adminUid.value != null,
                 onRegionsContactsClick = {
                     navController.navigate(ContactsGraphRoutes.ContactsRegion)
                 }
@@ -25,7 +26,7 @@ fun NavGraphBuilder.contactsGraph(
         }
         composable<ContactsGraphRoutes.ContactsRegion> {
             ContactsRegionScreenRoot(
-                isAdmin = isAdmin,
+                isAdmin = adminUid.value != null,
                 onBackClick = { navController.popBackStack() }
             )
         }

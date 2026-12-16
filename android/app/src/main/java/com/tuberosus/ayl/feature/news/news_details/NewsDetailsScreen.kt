@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -173,21 +174,16 @@ private fun NewsDetailsContent(
                 text = news.title
             )
             DateWithIcon(news.date)
-            if (news.isEvent) news.eventDate?.let { Text("Мероприятие · ${formatDate(it)}") }
+            if (news.isEvent) news.eventDate?.let { date ->
+                Spacer(modifier = Modifier.height(6.dp))
+                DateWithIcon(date, isEvent = true)
+            }
             Spacer(modifier = Modifier.height(16.dp))
-            Text(
-                text = news.content,
-                style = MaterialTheme.typography.bodyLarge.copy(
-                    fontSize = 18.sp,
-                    lineHeight = 20.sp
-                ),
-                color = MaterialTheme.colorScheme.onBackground,
-            )
-            Spacer(modifier = Modifier.height(28.dp))
-
             if (news.id.isNotBlank()) {
-                NewsCommunity(news, isAdmin)
+                NewsCommunity(news, isAdmin) { NewsArticle(news.content) }
                 Spacer(modifier = Modifier.height(12.dp))
+            } else {
+                NewsArticle(news.content)
             }
             if (news.linkUrl.isNotBlank()) {
                 MoreLink(onMoreClick = { onMoreClick(news.linkUrl) })
@@ -198,8 +194,18 @@ private fun NewsDetailsContent(
 }
 
 @Composable
-private fun DateWithIcon(timestamp: Long) {
-    val color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
+private fun NewsArticle(content: String) {
+    Text(
+        text = content,
+        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, lineHeight = 24.sp),
+        color = MaterialTheme.colorScheme.onBackground
+    )
+    Spacer(modifier = Modifier.height(16.dp))
+}
+
+@Composable
+private fun DateWithIcon(timestamp: Long, isEvent: Boolean = false) {
+    val color = if (isEvent) Pink else MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -212,12 +218,17 @@ private fun DateWithIcon(timestamp: Long) {
             tint = color
         )
         Text(
-            text = formatDate(timestamp),
+            text = if (isEvent) "Мероприятие: ${eventDateFormat(timestamp)}" else formatDate(timestamp),
+            fontWeight = if (isEvent) FontWeight.SemiBold else FontWeight.Normal,
             style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 18.sp),
             color = color,
         )
     }
 }
+
+private fun eventDateFormat(timestamp: Long): String =
+    java.text.SimpleDateFormat("d MMMM yyyy, HH:mm", java.util.Locale.forLanguageTag("ru-RU"))
+        .format(java.util.Date(timestamp))
 
 @Composable
 private fun MoreLink(
