@@ -1,6 +1,7 @@
 package com.tuberosus.ayl.navigation
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -15,22 +16,23 @@ import com.tuberosus.ayl.ui.components.bottomsheets.BottomSheetType
 @Composable
 fun AppNavGraph(
     navHostController: NavHostController,
-    isLoggedIn: Boolean,
+    verifiedAdminUid: String?,
     onItemUpdate: (BottomSheetType?) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val adminUid = rememberUpdatedState(verifiedAdminUid)
     NavHost(
         navController = navHostController,
         startDestination = HomeGraphRoutes.Graph,
         modifier = modifier
     ) {
         homeGraph(
-            isAdmin = isLoggedIn,
+            adminUid = adminUid,
             navController = navHostController,
         )
-        galleryGraph(isLoggedIn = isLoggedIn)
+        galleryGraph(adminUid = adminUid)
         newsGraph(
-            isLoggedIn = isLoggedIn,
+            adminUid = adminUid,
             onEditNews = { news ->
                 onItemUpdate(
                     BottomSheetType.NewsType(news)
@@ -39,13 +41,13 @@ fun AppNavGraph(
             navController = navHostController
         )
         staffGraph(
-            isLoggedIn = isLoggedIn,
+            adminUid = adminUid,
             onStaffEdit = { staff ->
                 onItemUpdate(
                     BottomSheetType.StaffType(staff)
                 )
             }
         )
-        contactsGraph(navHostController, isAdmin = isLoggedIn)
+        contactsGraph(navHostController, adminUid = adminUid)
     }
 }

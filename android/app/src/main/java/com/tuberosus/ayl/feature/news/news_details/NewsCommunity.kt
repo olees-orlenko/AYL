@@ -1,13 +1,35 @@
 package com.tuberosus.ayl.feature.news.news_details
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import kotlin.math.roundToInt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -32,7 +54,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -42,6 +63,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -67,6 +89,7 @@ import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
+import com.tuberosus.ayl.feature.participant.EventPhoneCalendar
 import com.tuberosus.ayl.feature.participant.ParticipantData
 import com.tuberosus.ayl.feature.participant.RemoteContent
 import java.util.Date
@@ -78,7 +101,8 @@ import kotlinx.coroutines.tasks.await
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun NewsCommunity(post: News, isAdmin: Boolean) {
+internal fun NewsCommunity(post: News, isAdmin: Boolean, article: @Composable () -> Unit) {
+    val context = LocalContext.current
     val newsId = post.id
     val data = remember { ParticipantData() }
     val db = remember { FirebaseFirestore.getInstance() }
@@ -100,6 +124,9 @@ internal fun NewsCommunity(post: News, isAdmin: Boolean) {
     var busy by remember(newsId, uid) { mutableStateOf(false) }
     var message by remember(newsId, uid) { mutableStateOf("") }
     var draft by rememberSaveable(newsId, uid) { mutableStateOf("") }
+    var revealedComment by remember(newsId, uid) { mutableStateOf<String?>(null) }
+    var reportSent by remember(newsId, uid) { mutableStateOf(false) }
+    var confirmationTitle by remember(newsId, uid) { mutableStateOf("Подтвердить действие?") }
     var confirmation by remember(newsId, uid) { mutableStateOf<(() -> Unit)?>(null) }
 
     fun submit(success: String = "", operation: suspend () -> Unit) {
@@ -134,25 +161,105 @@ internal fun NewsCommunity(post: News, isAdmin: Boolean) {
                 signup.get().await().exists()
             }) { initial ->
                 var signedUp by remember(newsId, account) { mutableStateOf(initial) }
-                Button(enabled = !busy, onClick = {
-                    val wasSignedUp = signedUp
-                    submit(if (wasSignedUp) "Запись отменена" else "Вы записались") {
-                        if (wasSignedUp) {
-                            signup.delete().await()
-                        } else {
-                            val role = profile(account).getString("role") ?: "unspecified"
-                            signup.set(mapOf(
-                                "newsId" to newsId, "eventTitle" to post.title,
-                                "eventDate" to Timestamp(Date(date)), "role" to role,
-                                "signedUpAt" to FieldValue.serverTimestamp()
-                            )).await()
+                var inCalendar by remember(newsId, account) { mutableStateOf<Boolean?>(null) }
+                var calendarMessage by remember(newsId, account) { mutableStateOf("") }
+                var calendarBusy by remember(newsId, account) { mutableStateOf(false) }
+                LaunchedEffect(signedUp) {
+                    inCalendar = signedUp && EventPhoneCalendar.contains(context, account, newsId)
+                }
+                fun addCalendarEvent() {
+                    calendarBusy = true
+                    calendarMessage = ""
+                    scope.launch {
+                        try {
+                            inCalendar = EventPhoneCalendar.add(context, account, newsId, post.title, date)
+                            if (inCalendar == false) calendarMessage = "Нет доступного календаря для записи."
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            calendarMessage = "Не удалось добавить событие в календарь."
+                        } finally {
+                            calendarBusy = false
                         }
-                        signedUp = !wasSignedUp
                     }
-                }) { Text(if (signedUp) "Отменить запись" else "Планирую пойти") }
+                }
+                val requestCalendarAccess = rememberLauncherForActivityResult(
+                    ActivityResultContracts.RequestMultiplePermissions()
+                ) {
+                    calendarBusy = false
+                    if (signedUp && EventPhoneCalendar.canAccess(context)) addCalendarEvent()
+                    else calendarMessage = "Для добавления события разрешите доступ к календарю."
+                }
+                fun syncCalendar() {
+                    if (EventPhoneCalendar.canAccess(context)) addCalendarEvent()
+                    else {
+                        calendarBusy = true
+                        requestCalendarAccess.launch(EventPhoneCalendar.permissions)
+                    }
+                }
+                val mint = Color(0xFF83F5D7)
+                Surface(
+                    color = if (signedUp) mint.copy(alpha = 0.14f) else mint,
+                    shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth(),
+                    enabled = !busy && !calendarBusy, onClick = {
+                        val wasSignedUp = signedUp
+                        submit {
+                            if (wasSignedUp) {
+                                signup.delete().await()
+                            } else {
+                                val role = profile(account).getString("role") ?: "unspecified"
+                                signup.set(mapOf(
+                                    "newsId" to newsId, "eventTitle" to post.title,
+                                    "eventDate" to Timestamp(Date(date)), "role" to role,
+                                    "signedUpAt" to FieldValue.serverTimestamp()
+                                )).await()
+                            }
+                            signedUp = !wasSignedUp
+                            calendarMessage = ""
+                            if (wasSignedUp) {
+                                try {
+                                    EventPhoneCalendar.remove(context, account, newsId)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    calendarMessage = "Не удалось удалить событие из календаря."
+                                }
+                            } else {
+                                syncCalendar()
+                            }
+                        }
+                    }
+                ) {
+                    Row(
+                        Modifier.sizeIn(minHeight = 52.dp).padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val tint = if (signedUp) mint else Color.White
+                        Icon(painterResource(if (signedUp) R.drawable.ic_event_check else R.drawable.ic_news_person_add),
+                            contentDescription = null, tint = tint, modifier = Modifier.size(19.dp))
+                        Text(if (signedUp) "Мероприятие добавлено — отменить" else "Я тоже иду",
+                            color = tint, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                Text(
+                    if (post.linkUrl.isBlank()) "Это личная пометка в приложении, а не официальная запись."
+                    else "Это личная пометка в приложении. Чтобы попасть на мероприятие, обязательно заполните форму по ссылке ниже («Подробнее»)",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp, bottom = 6.dp)
+                )
+                if (calendarMessage.isNotEmpty()) {
+                    Text(calendarMessage, style = MaterialTheme.typography.bodySmall)
+                }
+                if (signedUp && inCalendar == false) {
+                    TextButton(enabled = !busy && !calendarBusy, onClick = ::syncCalendar) {
+                        Text("Добавить в календарь")
+                    }
+                }
             }
         }
 
+        article()
         Row(
             modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { showComments = true }
                 .padding(vertical = 10.dp, horizontal = 2.dp),
@@ -170,6 +277,7 @@ internal fun NewsCommunity(post: News, isAdmin: Boolean) {
         val close = {
             selectedAuthor = null
             confirmation = null
+            revealedComment = null
             showComments = false
         }
         val colors = MaterialTheme.colorScheme
@@ -267,7 +375,6 @@ internal fun NewsCommunity(post: News, isAdmin: Boolean) {
                                         if (edit == null) original - account else original + (account to edit)
                                     } else original
                                     var picking by rememberSaveable(comment.id) { mutableStateOf(false) }
-                                    var menuOpen by remember(comment.id) { mutableStateOf(false) }
                                     val pick: (String) -> Unit = { id ->
                                         val actor = account
                                         picking = false
@@ -278,9 +385,53 @@ internal fun NewsCommunity(post: News, isAdmin: Boolean) {
                                             reactionEdits = reactionEdits + (comment.id to next)
                                         }
                                     }
-                                    Surface(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(16.dp), color = bubbleColor, shadowElevation = 2.dp
+                                    val actions = buildList {
+                                        if (account != null && (author == account || isAdmin)) {
+                                            add(CommentAction("Удалить", R.drawable.ic_delete, Blue) {
+                                                confirmationTitle = "Удалить комментарий?"
+                                                confirmation = { submit {
+                                                    comments.document(comment.id).delete().await()
+                                                    removedComments = removedComments + comment.id
+                                                } }
+                                            })
+                                        }
+                                        if (account != null && author.isNotBlank() && author != account) {
+                                            add(CommentAction("Заблокировать", R.drawable.ic_news_person_block, Color(0xFFE94540)) {
+                                                val commentToDelete = if (isAdmin) comments.document(comment.id) else null
+                                                confirmationTitle = if (commentToDelete != null) {
+                                                    "Заблокировать автора и удалить комментарий?"
+                                                } else "Заблокировать автора?"
+                                                val success = if (commentToDelete != null) {
+                                                    "Автор заблокирован, комментарий удалён"
+                                                } else "Пользователь заблокирован"
+                                                confirmation = { submit(success) {
+                                                    data.blockInComments(account, author, authorName, commentToDelete)
+                                                    blockedAuthors = blockedAuthors + author
+                                                    if (commentToDelete != null) removedComments = removedComments + comment.id
+                                                } }
+                                            })
+                                            add(CommentAction("Пожаловаться", R.drawable.ic_news_flag, Color(0xFFF39540)) {
+                                                submit {
+                                                    db.collection("CommentReports").add(mapOf(
+                                                        "newsId" to newsId, "commentId" to comment.id,
+                                                        "commentText" to body, "commentAuthorUid" to author,
+                                                        "reportedByUid" to account, "createdAt" to FieldValue.serverTimestamp()
+                                                    )).await()
+                                                    reportSent = true
+                                                }
+                                            })
+                                        }
+                                    }
+                                    SwipeCommentRow(
+                                        actions = actions,
+                                        open = revealedComment == comment.id,
+                                        onOpenChange = { open ->
+                                            if (open) revealedComment = comment.id
+                                            else if (revealedComment == comment.id) revealedComment = null
+                                        },
+                                        enabled = !busy,
+                                        onReact = if (account != null && !busy) ({ picking = true }) else null,
+                                        color = bubbleColor
                                     ) {
                                         Column(
                                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -304,61 +455,8 @@ internal fun NewsCommunity(post: News, isAdmin: Boolean) {
                                                     Text(dateFormat.format(date), style = MaterialTheme.typography.labelSmall,
                                                         color = colors.onSurfaceVariant)
                                                 }
-                                                if (account != null) {
-                                                    Box {
-                                                        IconButton(
-                                                            enabled = !busy, onClick = { menuOpen = true },
-                                                            modifier = Modifier.size(36.dp)
-                                                        ) {
-                                                            Icon(painterResource(R.drawable.ic_comment_more),
-                                                                contentDescription = "Действия с комментарием",
-                                                                modifier = Modifier.size(18.dp))
-                                                        }
-                                                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                                            DropdownMenuItem(text = { Text("Добавить реакцию") }, onClick = {
-                                                                menuOpen = false
-                                                                picking = true
-                                                            })
-                                                            if (author == account || isAdmin) {
-                                                                DropdownMenuItem(text = { Text("Удалить комментарий") }, onClick = {
-                                                                    menuOpen = false
-                                                                    confirmation = { submit {
-                                                                        comments.document(comment.id).delete().await()
-                                                                        removedComments = removedComments + comment.id
-                                                                    } }
-                                                                })
-                                                            }
-                                                            if (author.isNotBlank() && author != account) {
-                                                                DropdownMenuItem(text = { Text("Пожаловаться") }, onClick = {
-                                                                    menuOpen = false
-                                                                    confirmation = {
-                                                                        submit("Жалоба отправлена") {
-                                                                            db.collection("CommentReports").add(mapOf(
-                                                                                "newsId" to newsId, "commentId" to comment.id,
-                                                                                "commentText" to body, "commentAuthorUid" to author,
-                                                                                "reportedByUid" to account, "createdAt" to FieldValue.serverTimestamp()
-                                                                            )).await()
-                                                                        }
-                                                                    }
-                                                                })
-                                                                DropdownMenuItem(text = { Text("Заблокировать пользователя") }, onClick = {
-                                                                    menuOpen = false
-                                                                    confirmation = {
-                                                                        submit("Пользователь заблокирован") {
-                                                                            db.collection("participants").document(account)
-                                                                                .update(FieldPath.of("blockedUsers", author), authorName).await()
-                                                                            blockedAuthors = blockedAuthors + author
-                                                                        }
-                                                                    }
-                                                                })
-                                                            }
-                                                        }
-                                                    }
-                                                }
                                             }
-                                            Text(body, color = colors.onSurface, style = MaterialTheme.typography.bodyLarge,
-                                                modifier = if (account != null) Modifier.clickable(enabled = !busy) { picking = true }
-                                                else Modifier)
+                                            Text(body, color = colors.onSurface, style = MaterialTheme.typography.bodyLarge)
                                             val counts = reactions.values.groupingBy { canonicalReaction(it) }.eachCount()
                                             val selected = account?.let { reactions[it] }?.let(::canonicalReaction)
                                             reactionIcons.filterKeys { it in counts }.entries.chunked(4).forEach { group ->
@@ -372,22 +470,7 @@ internal fun NewsCommunity(post: News, isAdmin: Boolean) {
                                         }
                                     }
                                     if (picking && account != null) {
-                                        AlertDialog(
-                                            onDismissRequest = { picking = false },
-                                            title = { Text("Реакция") },
-                                            text = {
-                                                Column {
-                                                    reactionIcons.entries.filter { it.key != "👍" }.chunked(3).forEach { group ->
-                                                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                                            group.forEach { (id, icon) ->
-                                                                TextButton(onClick = { pick(id) }) { ReactionBadge(icon) }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            },
-                                            confirmButton = { TextButton(onClick = { picking = false }) { Text("Закрыть") } }
-                                        )
+                                        CommentReactionPicker(onPick = pick, onClose = { picking = false })
                                     }
                                 }
                             }
@@ -451,10 +534,19 @@ internal fun NewsCommunity(post: News, isAdmin: Boolean) {
         }
     }
 
+    if (reportSent) {
+        AlertDialog(
+            onDismissRequest = { reportSent = false },
+            title = { Text("Жалоба отправлена") },
+            text = { Text("Спасибо, мы проверим этот комментарий.") },
+            confirmButton = { TextButton(onClick = { reportSent = false }) { Text("Ок") } }
+        )
+    }
+
     confirmation?.let { action ->
         AlertDialog(
             onDismissRequest = { confirmation = null },
-            title = { Text("Подтвердить действие?") },
+            title = { Text(confirmationTitle) },
             confirmButton = {
                 TextButton(onClick = { confirmation = null; action() }) { Text("Подтвердить") }
             },
@@ -510,6 +602,91 @@ private fun CommentInputBar(draft: String, onDraftChange: (String) -> Unit, enab
                 .background(if (enabled) Green else colors.onSurfaceVariant.copy(alpha = 0.28f))
         ) {
             Icon(painterResource(R.drawable.ic_comment_send), contentDescription = "Отправить", tint = Color.White)
+        }
+    }
+}
+
+private data class CommentAction(val label: String, val icon: Int, val color: Color, val run: () -> Unit)
+
+@Composable
+private fun SwipeCommentRow(
+    actions: List<CommentAction>, open: Boolean, onOpenChange: (Boolean) -> Unit,
+    enabled: Boolean, onReact: (() -> Unit)?, color: Color, content: @Composable () -> Unit
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))) {
+        val actionWidth = (maxWidth / 3.5f).coerceAtMost(100.dp)
+        val revealWidth = (actionWidth + 6.dp) * actions.size
+        val revealPx = with(LocalDensity.current) { revealWidth.toPx() }
+        var drag by remember(open, revealPx) { mutableStateOf<Float?>(null) }
+        val settled by animateFloatAsState(if (open) -revealPx else 0f, label = "comment actions")
+        val swipe = rememberDraggableState { delta ->
+            drag = ((drag ?: settled) + delta).coerceIn(-revealPx, 0f)
+        }
+        if ((drag ?: settled) < 0f) {
+            Row(Modifier.align(Alignment.CenterEnd), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (action in actions) {
+                    Column(Modifier.width(actionWidth), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Surface(
+                            onClick = { onOpenChange(false); action.run() }, enabled = enabled && open,
+                            shape = CircleShape, color = action.color,
+                            modifier = Modifier.size(width = if (actions.size == 1) 50.dp else actionWidth, height = 48.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(painterResource(action.icon), action.label, tint = Color.White,
+                                    modifier = Modifier.size(22.dp))
+                            }
+                        }
+                        Text(action.label, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 4.dp))
+                    }
+                }
+            }
+        }
+        Surface(
+            modifier = Modifier.fillMaxWidth().offset { IntOffset((drag ?: settled).roundToInt(), 0) }
+                .draggable(swipe, Orientation.Horizontal, enabled = enabled && actions.isNotEmpty(),
+                    onDragStopped = {
+                        onOpenChange((drag ?: settled) < -revealPx * 0.38f)
+                        drag = null
+                    })
+                .then(if (onReact == null) Modifier else Modifier.pointerInput(onReact) {
+                    detectTapGestures(onLongPress = { onOpenChange(false); onReact() })
+                })
+                .semantics {
+                    customActions = buildList {
+                        onReact?.let { add(CustomAccessibilityAction("Добавить реакцию") { it(); true }) }
+                        if (enabled) actions.forEach { action ->
+                            add(CustomAccessibilityAction(action.label) { onOpenChange(false); action.run(); true })
+                        }
+                    }
+                },
+            shape = RoundedCornerShape(16.dp), color = color, shadowElevation = 2.dp, content = content
+        )
+    }
+}
+
+@Composable
+private fun CommentReactionPicker(onPick: (String) -> Unit, onClose: () -> Unit) {
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        val windowProvider = LocalView.current.parent as? DialogWindowProvider
+        SideEffect { windowProvider?.window?.setDimAmount(0f) }
+        Box(
+            Modifier.fillMaxSize().pointerInput(onClose) { detectTapGestures { onClose() } }.padding(horizontal = 24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainer,
+                shadowElevation = 14.dp) {
+                Row(Modifier.padding(7.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    for ((id, icon) in reactionIcons.filterValues { it.resource != null }) {
+                        Surface(onClick = { onPick(id) }, shape = CircleShape,
+                            color = Green.copy(alpha = 0.24f), modifier = Modifier.weight(1f).height(46.dp)) {
+                            Box(contentAlignment = Alignment.Center) {
+                                icon.resource?.let { Image(painterResource(it), icon.label, Modifier.size(25.dp)) }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

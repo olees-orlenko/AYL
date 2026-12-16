@@ -6,6 +6,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthUserCollisionException
 import com.google.firebase.functions.FirebaseFunctions
 import java.util.Date
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FieldValue
@@ -95,6 +96,10 @@ internal class ParticipantData(
         db.collection("participants").document(uid).collection(section)
             .orderBy("eventDate", Query.Direction.DESCENDING).get().await().documents
 
+    suspend fun upcomingSignups(uid: String): List<DocumentSnapshot> =
+        db.collection("participants").document(uid).collection("eventSignups")
+            .get().await().documents.sortedByDescending { it.getDate("eventDate")?.time }
+
     suspend fun cancelSignup(uid: String, id: String) {
         db.collection("participants").document(uid).collection("eventSignups").document(id).delete().await()
     }
@@ -134,6 +139,13 @@ internal class ParticipantData(
                 "newsId" to event.id, "createdAt" to FieldValue.serverTimestamp()
             ))
         }.await()
+    }
+
+    suspend fun blockInComments(uid: String, blockedUid: String, name: String, commentToDelete: DocumentReference?) {
+        val profile = db.collection("participants").document(uid)
+        val batch = db.batch().set(profile, mapOf("blockedUsers" to mapOf(blockedUid to name)), SetOptions.merge())
+        if (commentToDelete != null) batch.delete(commentToDelete)
+        batch.commit().await()
     }
 
     suspend fun unblock(uid: String, blockedUid: String) {

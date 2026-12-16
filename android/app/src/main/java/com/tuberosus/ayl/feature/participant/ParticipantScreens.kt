@@ -1,12 +1,17 @@
 package com.tuberosus.ayl.feature.participant
 
 import android.util.Patterns
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,19 +40,27 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tuberosus.ayl.ui.theme.Blue
 import kotlinx.coroutines.CancellationException
@@ -55,49 +68,89 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun AccountScreen(
-    isAdmin: Boolean,
+    adminUid: String?,
     profileRevision: Int,
     onBack: () -> Unit,
     onRegister: () -> Unit
 ) {
     val data = remember { ParticipantData() }
-    val uid by data.session.collectAsStateWithLifecycle(
-        initialValue = data.currentUid,
-        minActiveState = Lifecycle.State.RESUMED
-    )
-    var showLogin by rememberSaveable { mutableStateOf(false) }
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-        Surface(
-            modifier = Modifier.fillMaxWidth().fillMaxHeight(0.94f),
-            shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-            color = MaterialTheme.colorScheme.background
-        ) {
-            Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState())) {
+    val uid by data.session.collectAsStateWithLifecycle(initialValue = data.currentUid)
+    var showLogin by rememberSaveable(uid) { mutableStateOf(false) }
+    key(uid) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().fillMaxHeight(0.94f),
+                shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+                color = MaterialTheme.colorScheme.background
+            ) {
                 val accountId = uid
-                if (accountId == null || !isAdmin) {
-                    TextButton(onClick = onBack, modifier = Modifier.align(Alignment.End).padding(end = 16.dp, top = 4.dp)) {
-                        Text("Закрыть")
+                val scroll = rememberScrollState()
+                val admin = accountId != null && accountId == adminUid
+                val close by rememberUpdatedState(onBack)
+                val dismissDistance = with(LocalDensity.current) { 64.dp.toPx() }
+                val dismissScroll = remember(dismissDistance) {
+                    object : NestedScrollConnection {
+                        private var distance = 0f
+
+                        override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                            if (source == NestedScrollSource.UserInput) {
+                                if (consumed.y != 0f || available.y < 0f) distance = 0f
+                                else distance += available.y
+                            }
+                            return Offset.Zero
+                        }
+
+                        override suspend fun onPreFling(available: Velocity): Velocity {
+                            val shouldDismiss = distance >= dismissDistance
+                            distance = 0f
+                            if (shouldDismiss) close()
+                            return Velocity.Zero
+                        }
                     }
                 }
-                if (accountId == null) {
-                    ParticipantBanner(name = "", photoUrl = null)
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 25.dp, vertical = 24.dp),
-                        verticalArrangement = Arrangement.spacedBy(20.dp)
-                    ) {
-                        TitleWithUnderline("Кабинет")
-                        NotificationsSection(null, data)
-                        Text(
-                            "Войдите в личный кабинет, чтобы записываться на мероприятия и управлять профилем",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodyLarge
-                        )
-                        AylButton("Войти") { showLogin = true }
-                        AylButton("Зарегистрироваться", onRegister)
+                Column(Modifier.fillMaxSize().imePadding()) {
+                    if (admin) {
+                        var drag by remember { mutableFloatStateOf(0f) }
+                        val dragState = rememberDraggableState { delta -> drag += delta }
+                        Box(
+                            Modifier.fillMaxWidth().draggable(dragState, Orientation.Vertical,
+                                onDragStarted = { drag = 0f },
+                                onDragStopped = { if (drag >= dismissDistance) close() })
+                        ) {
+                            Box(Modifier.align(Alignment.TopCenter).padding(top = 8.dp).size(34.dp, 4.dp)
+                                .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f), RoundedCornerShape(2.dp)))
+                            TextButton(onClick = onBack, modifier = Modifier.align(Alignment.CenterEnd)
+                                .padding(end = 16.dp, top = 4.dp)) { Text("Закрыть") }
+                        }
                     }
-                } else {
-                    if (isAdmin) AdminAccount(data, accountId)
-                    else ParticipantProfile(data, accountId, profileRevision)
+                    Column(Modifier.fillMaxSize().then(if (admin) Modifier.nestedScroll(dismissScroll) else Modifier)
+                        .verticalScroll(scroll)) {
+                        if (!admin) {
+                            TextButton(onClick = onBack, modifier = Modifier.align(Alignment.End).padding(end = 16.dp, top = 4.dp)) {
+                                Text("Закрыть")
+                            }
+                        }
+                        if (accountId == null) {
+                            ParticipantBanner(name = "", photoUrl = null)
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 25.dp, vertical = 24.dp),
+                                verticalArrangement = Arrangement.spacedBy(20.dp)
+                            ) {
+                                TitleWithUnderline("Кабинет")
+                                NotificationsSection(null, data)
+                                Text(
+                                    "Войдите в личный кабинет, чтобы записываться на мероприятия и управлять профилем",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodyLarge
+                                )
+                                AylButton("Войти") { showLogin = true }
+                                AylButton("Зарегистрироваться", onRegister)
+                            }
+                        } else {
+                            if (admin) AdminAccount(data, accountId)
+                            else ParticipantProfile(data, accountId, profileRevision)
+                        }
+                    }
                 }
             }
         }

@@ -3,6 +3,7 @@ package com.tuberosus.ayl.feature.participant
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,11 +31,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.tuberosus.ayl.R
@@ -72,6 +78,7 @@ internal fun QuizQuestionsAdminDialog(uid: String, onClose: () -> Unit) {
 @Composable
 private fun ModerationDialog(uid: String, section: ModerationSection, onClose: () -> Unit) {
     val db = remember { FirebaseFirestore.getInstance() }
+    val participantData = remember { ParticipantData() }
     val scope = rememberCoroutineScope()
     var version by remember(section) { mutableIntStateOf(0) }
     var busy by remember(section) { mutableStateOf(false) }
@@ -114,42 +121,40 @@ private fun ModerationDialog(uid: String, section: ModerationSection, onClose: (
                 }
             }
             ModerationSection.Reports -> {
-                Text(doc.getString("commentText").orEmpty())
-                TextButton(enabled = !busy, onClick = {
-                    confirm = ModerationAction("Отклонить жалобу?") { doc.reference.delete().await() }
-                }) { Text("Отклонить жалобу") }
                 val newsId = doc.getString("newsId").orEmpty()
                 val commentId = doc.getString("commentId").orEmpty()
                 val author = doc.getString("commentAuthorUid").orEmpty()
-                if (newsId.isNotBlank() && '/' !in newsId && commentId.isNotBlank() && '/' !in commentId) {
-                    val comment = db.collection("News").document(newsId).collection("comments").document(commentId)
-                    TextButton(enabled = !busy, onClick = {
-                        confirm = ModerationAction("Удалить комментарий?") {
-                            db.batch().delete(comment).delete(doc.reference).commit().await()
-                        }
-                    }) { Text("Удалить комментарий") }
-                    if (author.isNotBlank() && author != uid) {
-                        TextButton(enabled = !busy, onClick = {
-                            confirm = ModerationAction("Удалить комментарий и заблокировать автора?") {
-                                // Use the author's UID from the actual comment, not the client-supplied report.
-                                check(comment.get().await().getString("authorUid") == author)
-                                FirebaseFunctions.getInstance().getHttpsCallable("banParticipant")
-                                    .call(mapOf("uid" to author)).await()
-                                db.batch().delete(comment).delete(doc.reference).commit().await()
-                            }
-                        }) { Text("Удалить и заблокировать автора") }
+                val comment = if (newsId.isNotBlank() && '/' !in newsId && commentId.isNotBlank() && '/' !in commentId) {
+                    db.collection("News").document(newsId).collection("comments").document(commentId)
+                } else null
+                val delete = comment?.let { ref ->
+                    ModerationAction("Удалить комментарий?") {
+                        db.batch().delete(ref).delete(doc.reference).commit().await()
                     }
                 }
-            }
-            ModerationSection.Bans -> {
-                Text(doc.getString("name").orEmpty())
-                TextButton(enabled = !busy, onClick = {
-                    confirm = ModerationAction("Разблокировать аккаунт?") {
-                        FirebaseFunctions.getInstance().getHttpsCallable("unbanParticipant")
-                            .call(mapOf("uid" to doc.id)).await()
+                val ban = if (comment != null && author.isNotBlank() && author != uid) {
+                    ModerationAction("Заблокировать автора и удалить все его комментарии?") {
+                        // Verify the author against the comment before using the reported UID.
+                        check(comment.get().await().getString("authorUid") == author)
+                        val functions = FirebaseFunctions.getInstance()
+                        functions.getHttpsCallable("banParticipant").call(mapOf("uid" to author)).await()
+                        functions.getHttpsCallable("deleteBannedAuthorComments").call(mapOf("uid" to author)).await()
                     }
-                }) { Text("Разблокировать") }
+                } else null
+                CommentReportRow(
+                    text = doc.getString("commentText").orEmpty(),
+                    date = doc.getDate("createdAt"),
+                    enabled = !busy,
+                    onDelete = delete?.let { action -> { confirm = action } },
+                    onBan = ban?.let { action -> { confirm = action } },
+                    onKeep = {
+                        confirm = ModerationAction("Оставить комментарий и закрыть жалобу?") {
+                            doc.reference.delete().await()
+                        }
+                    }
+                )
             }
+            ModerationSection.Bans -> Unit
             ModerationSection.Quiz -> QuizQuestionRow(
                 doc = doc,
                 enabled = !busy,
@@ -162,6 +167,7 @@ private fun ModerationDialog(uid: String, section: ModerationSection, onClose: (
     }
     val isQuiz = section == ModerationSection.Quiz
     val groupRows = isQuiz || section == ModerationSection.Certificates
+    val isReports = section == ModerationSection.Reports
     val dismiss = { if (!busy) onClose() }
     Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         QuizPanel(
@@ -169,7 +175,8 @@ private fun ModerationDialog(uid: String, section: ModerationSection, onClose: (
             wallpaper = false,
             heading = section.title,
             onClose = dismiss,
-            background = if (groupRows) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.background,
+            background = if (groupRows || isReports) MaterialTheme.colorScheme.surfaceContainer
+            else MaterialTheme.colorScheme.background,
             trailingAction = if (isQuiz) ({
                 IconButton(enabled = !busy, onClick = { editor = QuizEditor() }) {
                     Icon(painterResource(R.drawable.ic_add_circle), "Добавить вопрос", tint = Blue)
@@ -179,14 +186,54 @@ private fun ModerationDialog(uid: String, section: ModerationSection, onClose: (
             Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
                 if (failed) Text("Не удалось выполнить действие", color = MaterialTheme.colorScheme.error)
                 RemoteContent("$uid/$section/$version", "Не удалось загрузить список", {
-                    when (section) {
+                    val documents = when (section) {
                         ModerationSection.Certificates -> db.collection("CertificateRequests").whereEqualTo("status", "pending")
                         ModerationSection.Reports -> db.collection("CommentReports")
                         ModerationSection.Bans -> db.collection("participants").whereEqualTo("isBanned", true).whereEqualTo("bannedBy", uid)
                         ModerationSection.Quiz -> db.collection("QuizQuestions").orderBy("createdAt")
                     }.get().await().documents
-                }) { docs ->
-                    ModerationList(docs, section.empty, groupRows, renderRow)
+                    val commentBlocks = if (section == ModerationSection.Bans) {
+                        val profile = participantData.profile(uid)
+                        (profile.get("blockedUsers") as? Map<*, *>).orEmpty().mapNotNull { (id, name) ->
+                            if (id is String && name is String) AdminBlock(id, name, accountBan = false) else null
+                        }
+                    } else emptyList()
+                    documents to commentBlocks
+                }) { (docs, commentBlocks) ->
+                    if (section == ModerationSection.Bans) {
+                        val rows = docs.map { AdminBlock(it.id, it.getString("name").orEmpty(), accountBan = true) } + commentBlocks
+                        ModerationList(rows, section.empty, false, { "${it.accountBan}/${it.uid}" }) { block ->
+                            Text(block.name.ifBlank { "Пользователь" })
+                            Text(if (block.accountBan) "Аккаунт заблокирован" else "Автор скрыт из комментариев",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall)
+                            TextButton(enabled = !busy, onClick = {
+                                confirm = if (block.accountBan) {
+                                    ModerationAction("Разблокировать аккаунт?") {
+                                        FirebaseFunctions.getInstance().getHttpsCallable("unbanParticipant")
+                                            .call(mapOf("uid" to block.uid)).await()
+                                    }
+                                } else {
+                                    ModerationAction("Снова показывать комментарии автора?") {
+                                        participantData.unblock(uid, block.uid)
+                                    }
+                                }
+                            }) { Text("Разблокировать") }
+                            if (block.accountBan) {
+                                TextButton(enabled = !busy, onClick = {
+                                    confirm = ModerationAction("Удалить все комментарии этого автора?") {
+                                        FirebaseFunctions.getInstance().getHttpsCallable("deleteBannedAuthorComments")
+                                            .call(mapOf("uid" to block.uid)).await()
+                                    }
+                                }) {
+                                    Text("Удалить все комментарии", color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
+                    } else {
+                        val rows = if (isReports) docs.sortedByDescending { it.getDate("createdAt")?.time } else docs
+                        ModerationList(rows, section.empty, groupRows, { it.id }, renderRow)
+                    }
                 }
             }
         }
@@ -219,11 +266,12 @@ private fun ModerationDialog(uid: String, section: ModerationSection, onClose: (
 }
 
 @Composable
-private fun ModerationList(
-    docs: List<DocumentSnapshot>,
+private fun <T> ModerationList(
+    docs: List<T>,
     emptyMessage: String,
     groupRows: Boolean,
-    row: @Composable (DocumentSnapshot) -> Unit
+    key: (T) -> String,
+    row: @Composable (T) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     if (docs.isEmpty() && !groupRows) {
@@ -243,11 +291,59 @@ private fun ModerationList(
                     Text(emptyMessage, modifier = Modifier.padding(vertical = 16.dp), color = colors.onSurfaceVariant)
                 }
             }
-            itemsIndexed(docs, key = { _, doc -> doc.id }) { index, doc ->
+            itemsIndexed(docs, key = { _, doc -> key(doc) }) { index, doc ->
                 Column(Modifier.padding(vertical = 12.dp)) { row(doc) }
                 if (index < docs.lastIndex) HorizontalDivider()
             }
         }
+    }
+}
+
+@Composable
+private fun CommentReportRow(
+    text: String, date: Date?, enabled: Boolean,
+    onDelete: (() -> Unit)?, onBan: (() -> Unit)?, onKeep: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val dateFormat = remember { SimpleDateFormat("d MMM yyyy, HH:mm", Locale.forLanguageTag("ru-RU")) }
+    Text(text, style = MaterialTheme.typography.bodyLarge)
+    date?.let {
+        Text(dateFormat.format(it), modifier = Modifier.padding(top = 5.dp),
+            color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+    }
+
+    val actions = buildList {
+        onDelete?.let { add(Triple("Удалить комментарий", colors.error, it)) }
+        onBan?.let { add(Triple("Удалить и заблокировать автора", colors.error, it)) }
+        add(Triple("Оставить, закрыть жалобу", Blue, onKeep))
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+        val actionColumnWidth = 88.dp * LocalDensity.current.fontScale
+        if (maxWidth >= actionColumnWidth * actions.size) {
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                actions.forEach { (label, color, action) ->
+                    ReportAction(label, color, enabled, action, Modifier.weight(1f))
+                }
+            }
+        } else {
+            Column {
+                actions.forEach { (label, color, action) ->
+                    ReportAction(label, color, enabled, action, Modifier.fillMaxWidth())
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReportAction(
+    label: String, color: Color, enabled: Boolean,
+    action: () -> Unit, modifier: Modifier
+) {
+    TextButton(onClick = action, enabled = enabled, modifier = modifier,
+        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 6.dp)) {
+        Text(label, color = if (enabled) color else color.copy(alpha = 0.38f),
+            style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
     }
 }
 
@@ -272,6 +368,8 @@ private fun QuizQuestionRow(doc: DocumentSnapshot, enabled: Boolean, onEdit: () 
         }
     }
 }
+
+private data class AdminBlock(val uid: String, val name: String, val accountBan: Boolean)
 
 private data class ModerationAction(val title: String, val operation: suspend () -> Unit)
 private data class QuizEditor(val doc: DocumentSnapshot? = null)

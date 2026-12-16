@@ -1,5 +1,6 @@
 package com.tuberosus.ayl.feature.news.navigation
 
+import androidx.compose.runtime.State
 import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
@@ -9,7 +10,7 @@ import com.tuberosus.ayl.feature.news.news_details.NewsDetailsScreenRoot
 import com.tuberosus.ayl.feature.news.news_list.NewsListScreenRoot
 
 fun NavGraphBuilder.newsGraph(
-    isLoggedIn: Boolean,
+    adminUid: State<String?>,
     onEditNews: (News?) -> Unit,
     navController: NavController
 ) {
@@ -18,7 +19,7 @@ fun NavGraphBuilder.newsGraph(
     ) {
         composable<NewsGraphRoutes.NewsList> {
             NewsListScreenRoot(
-                isLoggedIn = isLoggedIn,
+                isLoggedIn = adminUid.value != null,
                 onNewsClick = { newsId ->
                     navController.navigate(NewsGraphRoutes.NewsDetails(newsId))
                 },
@@ -27,7 +28,7 @@ fun NavGraphBuilder.newsGraph(
         }
         composable<NewsGraphRoutes.NewsDetails> {
             NewsDetailsScreenRoot(
-                isAdmin = isLoggedIn,
+                isAdmin = adminUid.value != null,
                 onBackClick = { navController.popBackStack() }
             )
         }
