@@ -63,29 +63,31 @@ internal fun ParticipationRecords(
         records.isEmpty() -> Text("Пока нет ни одной записи", color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     if (records != null) {
-        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            records.forEach { record ->
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                    Text("•", color = Blue, modifier = Modifier.padding(top = 4.dp, end = 10.dp))
-                    Column(modifier = Modifier.weight(1f).padding(vertical = 2.dp)) {
-                        Text(record.getString("eventTitle").orEmpty(), style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold)
-                        val date = record.getDate("eventDate")?.let { dateFormat.format(it) }
-                        val role = participationRoles[record.getString("role").orEmpty()] ?: "Гость"
-                        Text(listOfNotNull(date, role).joinToString(" · "),
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    IconButton(enabled = !deleting, modifier = Modifier.size(44.dp), onClick = {
-                        message = ""
-                        toDelete = record
-                    }) {
-                        Icon(painterResource(R.drawable.ic_cancel), contentDescription = "Удалить запись",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(19.dp))
+        CertificateControls(uid, records, data) { certificateAction ->
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                records.forEach { record ->
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                        Text("•", color = Blue, modifier = Modifier.padding(top = 4.dp, end = 10.dp))
+                        Column(modifier = Modifier.weight(1f).padding(vertical = 2.dp)) {
+                            Text(record.getString("eventTitle").orEmpty(), style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold)
+                            val date = record.getDate("eventDate")?.let { dateFormat.format(it) }
+                            val role = participationRoles[record.getString("role").orEmpty()] ?: "Гость"
+                            Text(listOfNotNull(date, role).joinToString(" · "),
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            certificateAction(record)
+                        }
+                        IconButton(enabled = !deleting, modifier = Modifier.size(44.dp), onClick = {
+                            message = ""
+                            toDelete = record
+                        }) {
+                            Icon(painterResource(R.drawable.ic_cancel), contentDescription = "Удалить запись",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(19.dp))
+                        }
                     }
                 }
             }
         }
-        if (records.isNotEmpty()) CertificateControls(uid, records, data)
     }
     AylButton("Добавить участие") {
         message = ""
