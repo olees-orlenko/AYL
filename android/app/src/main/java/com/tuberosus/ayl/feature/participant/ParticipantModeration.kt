@@ -14,6 +14,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -46,6 +48,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.tuberosus.ayl.R
 import com.tuberosus.ayl.ui.components.AylButton
 import com.tuberosus.ayl.ui.theme.Blue
+import com.tuberosus.ayl.ui.theme.Green
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -106,18 +109,39 @@ private fun ModerationDialog(uid: String, section: ModerationSection, onClose: (
     val renderRow: @Composable (DocumentSnapshot) -> Unit = { doc ->
         when (section) {
             ModerationSection.Certificates -> {
-                Text(doc.getString("participantName").orEmpty())
-                Text(doc.getString("eventTitle").orEmpty())
-                for ((status, label) in listOf("approved" to "Одобрить", "declined" to "Отклонить")) {
-                    TextButton(enabled = !busy, onClick = {
-                        confirm = ModerationAction("$label запрос?") {
-                            db.runTransaction { transaction ->
-                                if (transaction.get(doc.reference).getString("status") == "pending") {
-                                    transaction.update(doc.reference, "status", status)
+                val colors = MaterialTheme.colorScheme
+                val dateFormat = remember { SimpleDateFormat("d MMMM yyyy", Locale.forLanguageTag("ru-RU")) }
+                Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Text(doc.getString("participantName").orEmpty(), style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold)
+                    Text(doc.getString("eventTitle").orEmpty(), color = colors.onSurfaceVariant)
+                    doc.getDate("eventDate")?.let { date ->
+                        Text(dateFormat.format(date), color = colors.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        for ((status, label) in listOf("approved" to "Одобрить", "declined" to "Отклонить")) {
+                            val approve = status == "approved"
+                            Button(
+                                enabled = !busy,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (approve) Green else colors.surfaceVariant,
+                                    contentColor = if (approve) Color.White else colors.onSurfaceVariant
+                                ),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                                onClick = {
+                                    confirm = ModerationAction("$label запрос?") {
+                                        db.runTransaction { transaction ->
+                                            if (transaction.get(doc.reference).getString("status") == "pending") {
+                                                transaction.update(doc.reference, "status", status)
+                                            }
+                                        }.await()
+                                    }
                                 }
-                            }.await()
+                            ) { Text(label, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center) }
                         }
-                    }) { Text(label) }
+                    }
                 }
             }
             ModerationSection.Reports -> {

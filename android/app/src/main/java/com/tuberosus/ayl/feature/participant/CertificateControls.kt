@@ -10,24 +10,41 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.tuberosus.ayl.app.MainActivity
+import com.tuberosus.ayl.ui.theme.Blue
+import com.tuberosus.ayl.ui.theme.Green
+import com.tuberosus.ayl.ui.theme.Pink
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -44,7 +61,10 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun CertificateControls(uid: String, items: List<DocumentSnapshot>, data: ParticipantData) {
+internal fun CertificateControls(
+    uid: String, items: List<DocumentSnapshot>, data: ParticipantData,
+    content: @Composable (certificateAction: @Composable (DocumentSnapshot) -> Unit) -> Unit
+) {
     val db = remember { FirebaseFirestore.getInstance() }
     val scope = rememberCoroutineScope()
     val cutoff = remember { Calendar.getInstance().apply { clear(); set(2025, Calendar.JANUARY, 1) }.time }
@@ -52,30 +72,48 @@ internal fun CertificateControls(uid: String, items: List<DocumentSnapshot>, dat
         !item.getString("newsId").isNullOrBlank() &&
             item.getDate("eventDate")?.let { it >= cutoff && it.time < System.currentTimeMillis() } == true
     }.distinctBy { it.getString("newsId") }
-    if (eligible.isEmpty()) return
+    if (eligible.isEmpty()) {
+        content {}
+        return
+    }
+    val eligibleIds = eligible.map { it.id }.toSet()
 
     var version by remember(uid) { mutableIntStateOf(0) }
     var busy by remember(uid) { mutableStateOf(false) }
     var failed by remember(uid) { mutableStateOf(false) }
     var certificate by remember(uid) { mutableStateOf<DocumentSnapshot?>(null) }
     val requests = db.collection("CertificateRequests")
-    RemoteContent("$uid/$version", "Не удалось загрузить сертификаты", {
-        requests.whereEqualTo("participantUid", uid).get().await().documents
-            .groupBy { it.getString("newsId") }
-            .mapValues { (_, attempts) -> attempts.maxWithOrNull(certificateRequestOrder) }
-    }) { byEvent ->
-        for (item in eligible) {
-            val id = item.getString("newsId") ?: continue
+    var byEvent by remember(uid) { mutableStateOf<Map<String?, DocumentSnapshot?>?>(null) }
+    var loadFailed by remember(uid) { mutableStateOf(false) }
+    LaunchedEffect(uid, version) {
+        loadFailed = false
+        try {
+            byEvent = requests.whereEqualTo("participantUid", uid).get().await().documents
+                .groupBy { it.getString("newsId") }
+                .mapValues { (_, attempts) -> attempts.maxWithOrNull(certificateRequestOrder) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            loadFailed = true
+        }
+    }
+    content { item ->
+        val id = item.getString("newsId")
+        val statuses = byEvent
+        if (item.id in eligibleIds && id != null && statuses != null) {
             val title = item.getString("eventTitle").orEmpty()
-            val request = byEvent[id]
-            Text(title)
+            val request = statuses[id]
             when (request?.getString("status")) {
-                "approved" -> TextButton(onClick = { certificate = request }) { Text("Посмотреть сертификат") }
-                "pending" -> Text("Сертификат ожидает подтверждения")
+                "approved" -> TextButton(onClick = { certificate = request },
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
+                    Text("Посмотреть сертификат", color = Green, fontWeight = FontWeight.SemiBold)
+                }
+                "pending" -> Text("Сертификат: ожидает подтверждения", color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall)
                 else -> {
                     val declined = request?.takeIf { it.getString("status") == "declined" }
                     if (declined != null) Text("Запрос на сертификат отклонён")
-                    TextButton(enabled = !busy, onClick = {
+                    TextButton(enabled = !busy, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp), onClick = {
                         val date = item.getTimestamp("eventDate") ?: return@TextButton
                         val requestId = if (declined == null) {
                             "${uid}_$id"
@@ -106,12 +144,20 @@ internal fun CertificateControls(uid: String, items: List<DocumentSnapshot>, dat
                                 busy = false
                             }
                         }
-                    }) { Text(if (declined == null) "Запросить сертификат" else "Отправить снова") }
+                    }) {
+                        Text(if (declined == null) "Запросить сертификат" else "Отправить снова",
+                            color = if (busy) MaterialTheme.colorScheme.onSurfaceVariant else Pink,
+                            fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }
     }
-    if (failed) Text("Не удалось запросить сертификат")
+    if (loadFailed) {
+        Text("Не удалось загрузить сертификаты", color = MaterialTheme.colorScheme.error)
+        TextButton(onClick = { version++ }) { Text("Повторить") }
+    }
+    if (failed) Text("Не удалось запросить сертификат", color = MaterialTheme.colorScheme.error)
     certificate?.let { PreviewCertificate(it) { certificate = null } }
 }
 
@@ -127,62 +173,65 @@ private val certificateRequestOrder = compareBy<DocumentSnapshot> {
 @Composable
 private fun PreviewCertificate(request: DocumentSnapshot, close: () -> Unit) {
     val context = LocalContext.current
+    val activity = LocalActivity.current as? MainActivity
     val scope = rememberCoroutineScope()
     var bitmap by remember(request.id) { mutableStateOf<Bitmap?>(null) }
-    var saveError by remember(request.id) { mutableStateOf(false) }
+    var saving by remember(request.id) { mutableStateOf(false) }
     var sharing by remember(request.id) { mutableStateOf(false) }
-    var shareError by remember(request.id) { mutableStateOf(false) }
-    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { uri ->
-        val image = bitmap
-        if (uri != null && image != null) {
-            scope.launch {
-                saveError = try {
-                    !withContext(Dispatchers.IO) {
-                        context.contentResolver.openOutputStream(uri)?.use { image.compress(Bitmap.CompressFormat.PNG, 100, it) } == true
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    true
-                }
-            }
-        }
-    }
-    AlertDialog(
-        onDismissRequest = close,
-        title = { Text("Сертификат") },
-        text = {
-            Column {
-                RemoteContent(request.id, "Не удалось подготовить изображение", {
-                    withContext(Dispatchers.Default) { renderCertificate(context, request) }.also { bitmap = it }
-                }) { image ->
-                    Image(image.asImageBitmap(), contentDescription = "Сертификат участника", modifier = Modifier.fillMaxWidth())
-                }
-                if (saveError) Text("Не удалось сохранить изображение")
-                if (shareError) Text("Не удалось поделиться изображением")
-                TextButton(enabled = bitmap != null && !sharing, onClick = {
-                    val image = bitmap ?: return@TextButton
+    var message by remember(request.id) { mutableStateOf("") }
+    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        QuizPanel(fullHeight = false, wallpaper = false, heading = null, onClose = close,
+            trailingAction = {
+                IconButton(enabled = bitmap != null && !sharing, onClick = {
+                    val image = bitmap ?: return@IconButton
                     sharing = true
-                    shareError = false
+                    message = ""
                     scope.launch {
                         try {
                             shareCertificate(context, image)
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Exception) {
-                            shareError = true
+                            message = "Не удалось поделиться изображением"
                         } finally {
                             sharing = false
                         }
                     }
-                }) { Text(if (sharing) "Подготавливаем…" else "Поделиться") }
+                }) {
+                    Icon(painterResource(R.drawable.ic_certificate_share), "Поделиться", tint = Blue,
+                        modifier = Modifier.size(24.dp))
+                }
             }
-        },
-        confirmButton = {
-            TextButton(enabled = bitmap != null, onClick = { save.launch("AYL-сертификат.png") }) { Text("Сохранить PNG") }
-        },
-        dismissButton = { TextButton(onClick = close) { Text("Закрыть") } }
-    )
+        ) {
+            Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    RemoteContent(request.id, "Не удалось подготовить изображение", {
+                        withContext(Dispatchers.Default) { renderCertificate(context, request) }.also { bitmap = it }
+                    }) { image ->
+                        Image(image.asImageBitmap(), contentDescription = "Сертификат участника", modifier = Modifier.fillMaxWidth())
+                    }
+                }
+                if (message.isNotEmpty()) Text(message, color = MaterialTheme.colorScheme.error)
+                TextButton(enabled = bitmap != null && activity != null && !saving, onClick = {
+                    val image = bitmap ?: return@TextButton
+                    saving = true
+                    message = ""
+                    scope.launch {
+                        try {
+                            activity?.saveCertificate(image)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            message = "Не удалось сохранить изображение"
+                        } finally {
+                            saving = false
+                        }
+                    }
+                }) { Text("Сохранить PNG", color = Blue) }
+            }
+        }
+    }
 }
 
 private suspend fun shareCertificate(context: Context, image: Bitmap) {
