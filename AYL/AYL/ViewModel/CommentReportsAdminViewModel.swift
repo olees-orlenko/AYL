@@ -51,21 +51,21 @@ final class CommentReportsAdminViewModel: ObservableObject {
         }
     }
     
-    func deleteCommentAndBanAuthor(_ report: CommentReport, completion: @escaping (Bool) -> Void = { _ in }) {
-        db.collection("News").document(report.newsId).collection("comments").document(report.commentId).delete { [weak self] error in
-            guard let self else { return }
-            if let error {
-                print("CommentReports: не удалось удалить комментарий — \(error.localizedDescription)")
-                completion(false)
-                return
-            }
-            Functions.functions().httpsCallable("banParticipant").call(["uid": report.commentAuthorUid]) { _, error in
-                if let error {
-                    print("CommentReports: не удалось заблокировать автора — \(error.localizedDescription)")
-                }
-                self.dismissReport(report, completion: completion)
-            }
+    func deleteCommentAndBanAuthor(_ report: CommentReport) async throws -> Bool {
+        let uid = report.commentAuthorUid
+        let functions = Functions.functions()
+        _ = try await functions.httpsCallable("banParticipant").call(["uid": uid])
+
+        do {
+            _ = try await functions.httpsCallable("deleteBannedAuthorComments")
+                .call(["uid": uid])
+        } catch {
+            print("CommentReports: не удалось очистить комментарии и жалобы — \(error.localizedDescription)")
+            return false
         }
+
+        reports.removeAll { $0.commentAuthorUid == uid }
+        return true
     }
     
     func dismissReport(_ report: CommentReport, completion: @escaping (Bool) -> Void = { _ in }) {

@@ -17,6 +17,11 @@ struct NewsCommentsView: View {
     @StateObject private var quizViewModel = QuizViewModel()
     @State private var selectedProfile: PublicProfile? = nil
     @Environment(\.dismiss) var dismiss
+    @State private var authorToBan: NewsComment?
+    @State private var confirmingAuthorBan = false
+    @State private var isBanningAuthor = false
+    @State private var showingModerationMessage = false
+    @State private var moderationMessage = ""
     @State private var newCommentText = ""
     @State private var showingReportConfirmation = false
     @State private var reactingComment: NewsComment? = nil
@@ -81,6 +86,24 @@ struct NewsCommentsView: View {
             .sheet(item: $selectedProfile) { profile in
                 QuizParticipantProfileView(profile: profile, viewModel: quizViewModel)
                     .environmentObject(authManager)
+            }
+            .confirmationDialog(
+                "Заблокировать автора и удалить все его комментарии?",
+                isPresented: $confirmingAuthorBan,
+                titleVisibility: .visible,
+                presenting: authorToBan
+            ) { comment in
+                Button("Заблокировать и удалить", role: .destructive) {
+                    banAuthor(comment)
+                }
+                Button("Отмена", role: .cancel) {}
+            } message: { _ in
+                Text("Комментарии будут удалены из всех новостей. Разблокировка аккаунта их не восстановит.")
+            }
+            .alert("Модерация", isPresented: $showingModerationMessage) {
+                Button("Ок", role: .cancel) {}
+            } message: {
+                Text(moderationMessage)
             }
             .alert("Жалоба отправлена", isPresented: $showingReportConfirmation) {
                 Button("Ок", role: .cancel) {}
@@ -172,12 +195,41 @@ struct NewsCommentsView: View {
                 }
                 .tint(.orange)
                 Button {
-                    viewModel.blockUser(uid: comment.authorUid, name: comment.authorName, currentUid: authManager.currentUserId)
+                    if authManager.isAdminLoggedIn {
+                        authorToBan = comment
+                        confirmingAuthorBan = true
+                    } else {
+                        viewModel.blockUser(
+                            uid: comment.authorUid,
+                            name: comment.authorName,
+                            currentUid: authManager.currentUserId
+                        )
+                    }
                 } label: {
                     Label("Заблокировать", systemImage: "person.fill.xmark")
                 }
                 .tint(.red)
+                .disabled(isBanningAuthor)
             }
+        }
+    }
+    
+    private func banAuthor(_ comment: NewsComment) {
+        guard authManager.isAdminLoggedIn, !isBanningAuthor,
+              comment.authorUid != authManager.currentUserId else { return }
+
+        isBanningAuthor = true
+        Task {
+            defer { isBanningAuthor = false }
+            do {
+                let deleted = try await viewModel.banAuthorAndDeleteComments(uid: comment.authorUid)
+                moderationMessage = deleted
+                    ? "Аккаунт заблокирован, комментарии удалены."
+                    : "Аккаунт заблокирован. Повтори удаление в разделе «Заблокированные вами»."
+            } catch {
+                moderationMessage = "Не удалось заблокировать аккаунт. " + error.localizedDescription
+            }
+            showingModerationMessage = true
         }
     }
     

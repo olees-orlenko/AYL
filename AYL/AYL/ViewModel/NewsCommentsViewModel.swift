@@ -7,6 +7,7 @@
 
 import Foundation
 import FirebaseFirestore
+import FirebaseFunctions
 internal import Combine
 
 final class NewsCommentsViewModel: ObservableObject {
@@ -203,6 +204,22 @@ final class NewsCommentsViewModel: ObservableObject {
             let map = snapshot?.data()?["blockedUsers"] as? [String: String] ?? [:]
             self.blockedUserIds = Set(map.keys)
         }
+    }
+    
+    func banAuthorAndDeleteComments(uid: String) async throws -> Bool {
+        let functions = Functions.functions()
+        _ = try await functions.httpsCallable("banParticipant").call(["uid": uid])
+
+        do {
+            _ = try await functions.httpsCallable("deleteBannedAuthorComments")
+                .call(["uid": uid])
+        } catch {
+            print("Comments: не удалось удалить все комментарии автора — \(error.localizedDescription)")
+            return false
+        }
+
+        comments.removeAll { $0.authorUid == uid }
+        return true
     }
     
     func blockUser(uid: String, name: String, currentUid: String?, completion: @escaping (Bool) -> Void = { _ in }) {

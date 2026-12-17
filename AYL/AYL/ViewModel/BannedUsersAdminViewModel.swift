@@ -35,6 +35,12 @@ final class BannedUsersAdminViewModel: ObservableObject {
             }
     }
     
+    func deleteAllComments(uid: String) async throws {
+        _ = try await Functions.functions()
+            .httpsCallable("deleteBannedAuthorComments")
+            .call(["uid": uid])
+    }
+    
     func unban(uid: String, completion: @escaping (Bool) -> Void = { _ in }) {
         Functions.functions().httpsCallable("unbanParticipant").call(["uid": uid]) { [weak self] _, error in
             guard let self else { return }
