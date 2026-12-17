@@ -1,8 +1,8 @@
 package com.tuberosus.ayl.feature.news.news_admin
 
-import android.content.Context
+import android.app.Application
 import android.util.Log
-import androidx.lifecycle.ViewModel
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.tuberosus.ayl.data.remote.storage.uploadResizedJpeg
 import com.tuberosus.ayl.domain.model.events.EventType
@@ -23,8 +23,8 @@ import kotlinx.coroutines.launch
 
 class NewsAdminViewModel(
     private val saveNewsUseCase: SaveNewsUseCase,
-    private val context: Context,
-) : ViewModel() {
+    application: Application,
+) : AndroidViewModel(application) {
 
     private val _state = MutableStateFlow(NewsAdminState())
     val state = _state.asStateFlow()
@@ -92,7 +92,9 @@ class NewsAdminViewModel(
                     draft.photoUrl.trim()
                 } else {
                     selectedPhoto.uploadedUrl ?: uploadResizedJpeg(
-                        context, selectedPhoto.uri, "news_photos/${selectedPhoto.storageId}.jpg"
+                        getApplication<Application>(),
+                        selectedPhoto.uri,
+                        "news_photos/${selectedPhoto.storageId}.jpg"
                     ).also { url ->
                         _state.update {
                             it.copy(newsDraft = it.newsDraft.copy(selectedPhoto = selectedPhoto.copy(uploadedUrl = url)))

@@ -130,16 +130,24 @@ internal class ParticipantData(
     private fun participation(uid: String, id: String) =
         db.collection("participants").document(uid).collection("participations").document(id)
 
-    suspend fun hasParticipation(uid: String, eventId: String): Boolean =
-        participation(uid, eventId).get().await().exists()
+    suspend fun hasParticipation(uid: String, event: ArchiveEvent): Boolean {
+        val record = participation(uid, event.id)
+        if (record.get().await().exists()) return true
+
+        // Older automatic transfers stored the original news ID under a random document ID.
+        val newsId = event.sourceNewsId ?: return false
+        return !record.parent.whereEqualTo("newsId", newsId).limit(1).get().await().isEmpty
+    }
 
     suspend fun markParticipation(uid: String, event: ArchiveEvent, role: String) {
         val eventDate = event.date?.let { Timestamp(Date(it)) } ?: error("У мероприятия нет даты")
+        if (event.sourceNewsId != null && hasParticipation(uid, event)) return
+
         val ref = participation(uid, event.id)
         db.runTransaction { transaction ->
             if (!transaction.get(ref).exists()) transaction.set(ref, mapOf(
                 "eventTitle" to event.displayTitle, "eventDate" to eventDate, "role" to role,
-                "newsId" to event.id, "createdAt" to FieldValue.serverTimestamp()
+                "newsId" to (event.sourceNewsId ?: event.id), "createdAt" to FieldValue.serverTimestamp()
             ))
         }.await()
     }
