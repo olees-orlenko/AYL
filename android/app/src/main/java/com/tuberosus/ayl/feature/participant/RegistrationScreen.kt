@@ -37,6 +37,8 @@ import java.util.Date
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
+internal const val PERSONAL_DATA_POLICY_URL = "https://olees-orlenko.github.io/ayl-app-site/pdn.html"
+
 @Composable
 internal fun RegistrationScreen(onBack: () -> Unit, onRegistered: () -> Unit) {
     val data = remember { ParticipantData() }
@@ -91,7 +93,7 @@ internal fun RegistrationScreen(onBack: () -> Unit, onRegistered: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = policy, onCheckedChange = { policy = it })
                 TextButton(onClick = {
-                    uri.openUri("https://olees-orlenko.github.io/ayl-app-site/pdn.html")
+                    uri.openUri(PERSONAL_DATA_POLICY_URL)
                 }) { Text("Согласен на обработку персональных данных") }
             }
             if (needsConsent) {

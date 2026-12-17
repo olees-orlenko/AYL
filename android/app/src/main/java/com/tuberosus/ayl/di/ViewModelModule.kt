@@ -12,7 +12,7 @@ import com.tuberosus.ayl.feature.news.news_details.NewsDetailsViewModel
 import com.tuberosus.ayl.feature.news.news_list.NewsListViewModel
 import com.tuberosus.ayl.feature.staff.staff_admin.StaffAdminViewModel
 import com.tuberosus.ayl.feature.staff.staff_list.StaffListViewModel
-import org.koin.android.ext.koin.androidContext
+import org.koin.android.ext.koin.androidApplication
 import org.koin.core.module.dsl.viewModel
 import org.koin.core.module.dsl.viewModelOf
 import org.koin.dsl.module
@@ -32,6 +32,6 @@ val viewModelModule = module {
     viewModelOf(::AuthViewModel)
 
     viewModelOf(::GalleryAdminViewModel)
-    viewModel { NewsAdminViewModel(get(), androidContext()) }
+    viewModel { NewsAdminViewModel(get(), androidApplication()) }
     viewModelOf(::StaffAdminViewModel)
 }

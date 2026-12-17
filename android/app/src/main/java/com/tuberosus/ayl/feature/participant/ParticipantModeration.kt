@@ -52,6 +52,7 @@ import com.tuberosus.ayl.ui.theme.Green
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Source
 import com.google.firebase.functions.FirebaseFunctions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -153,20 +154,26 @@ private fun ModerationDialog(uid: String, section: ModerationSection, onClose: (
                 val comment = if (newsId.isNotBlank() && '/' !in newsId && commentId.isNotBlank() && '/' !in commentId) {
                     db.collection("News").document(newsId).collection("comments").document(commentId)
                 } else null
+                val reportedText = doc.getString("commentText").orEmpty()
                 val delete = comment?.let { ref ->
                     ModerationAction("Удалить комментарий?") {
-                        db.batch().delete(ref).delete(doc.reference).commit().await()
+                        db.runTransaction { transaction ->
+                            val original = transaction.get(ref)
+                            check(original.getString("authorUid") == author && original.getString("text") == reportedText)
+                            transaction.delete(ref)
+                            transaction.delete(doc.reference)
+                        }.await()
                     }
                 }
                 val ban = if (comment != null && author.isNotBlank() && author != uid) {
                     ModerationAction("Заблокировать автора и удалить все его комментарии?") {
-                        // Verify the author against the comment before using the reported UID.
-                        check(comment.get().await().getString("authorUid") == author)
+                        val original = comment.get(Source.SERVER).await()
+                        check(original.getString("authorUid") == author && original.getString("text") == reportedText)
                         participantData.banAuthorAndDeleteComments(author)
                     }
                 } else null
                 CommentReportRow(
-                    text = doc.getString("commentText").orEmpty(),
+                    text = reportedText,
                     date = doc.getDate("createdAt"),
                     enabled = !busy,
                     onDelete = delete?.let { action -> { confirm = action } },

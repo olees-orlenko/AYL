@@ -68,12 +68,10 @@ internal fun PastEventsScreen(isAdmin: Boolean, onBack: () -> Unit, onAccount: (
             )
             else -> EventArchiveDetail(
                 event = selected, onBack = { selectedId = null }, onEdit = { editing = true },
-                canEdit = selected.sourceNewsId == null || isAdmin,
+                canEdit = true,
                 canDelete = selected.sourceNewsId == null && (selected.authorUid == accountId || isAdmin),
                 deleteControl = { DeleteEvent(accountId, selected, isAdmin) { selectedId = null; version++ } },
-                participation = {
-                    if (selected.sourceNewsId == null) MarkParticipation(data, accountId, selected)
-                }
+                participation = { MarkParticipation(data, accountId, selected) }
             )
         }
     }
@@ -190,7 +188,7 @@ private fun MarkParticipation(data: ParticipantData, uid: String, event: Archive
     var busy by remember(event.id) { mutableStateOf(false) }
     var saved by remember(event.id) { mutableStateOf(false) }
     var failed by remember(event.id) { mutableStateOf(false) }
-    RemoteContent(event.id, "Не удалось проверить участие", { data.hasParticipation(uid, event.id) }) { exists ->
+    RemoteContent(event.id, "Не удалось проверить участие", { data.hasParticipation(uid, event) }) { exists ->
         if (exists || saved) {
             ArchiveMarkedParticipation()
         } else {
@@ -201,7 +199,7 @@ private fun MarkParticipation(data: ParticipantData, uid: String, event: Archive
                     containerColor = com.tuberosus.ayl.ui.theme.Green,
                     contentColor = androidx.compose.ui.graphics.Color.White
                 )
-            ) { Text("Я участвовал в мероприятии") }
+            ) { Text("Я тоже участвовал") }
         }
         if (failed) Text("Не удалось сохранить участие")
     }

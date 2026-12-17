@@ -55,6 +55,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -74,6 +75,7 @@ internal fun AccountScreen(
     onRegister: () -> Unit
 ) {
     val data = remember { ParticipantData() }
+    val uriHandler = LocalUriHandler.current
     val uid by data.session.collectAsStateWithLifecycle(initialValue = data.currentUid)
     var showLogin by rememberSaveable(uid) { mutableStateOf(false) }
     key(uid) {
@@ -149,6 +151,12 @@ internal fun AccountScreen(
                         } else {
                             if (admin) AdminAccount(data, accountId)
                             else ParticipantProfile(data, accountId, profileRevision)
+                        }
+                        TextButton(
+                            onClick = { uriHandler.openUri(PERSONAL_DATA_POLICY_URL) },
+                            modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 16.dp)
+                        ) {
+                            Text("Политика обработки персональных данных")
                         }
                     }
                 }

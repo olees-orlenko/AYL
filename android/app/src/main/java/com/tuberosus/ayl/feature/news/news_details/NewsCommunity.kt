@@ -89,6 +89,7 @@ import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.Source
 import com.tuberosus.ayl.feature.participant.BannedAuthorCleanupException
 import com.tuberosus.ayl.feature.participant.EventPhoneCalendar
 import com.tuberosus.ayl.feature.participant.ParticipantData
@@ -408,6 +409,8 @@ internal fun NewsCommunity(post: News, isAdmin: Boolean, article: @Composable ()
                                                     confirmationTitle = "Заблокировать автора и удалить все его комментарии и жалобы на них?"
                                                     confirmation = {
                                                         submit("Аккаунт заблокирован. Комментарии и жалобы удалены.") {
+                                                            val original = comments.document(comment.id).get(Source.SERVER).await()
+                                                            check(original.getString("authorUid") == author)
                                                             data.banAuthorAndDeleteComments(author)
                                                             removedAuthors = removedAuthors + author
                                                             revealedComment = null
@@ -522,15 +525,19 @@ internal fun NewsCommunity(post: News, isAdmin: Boolean, article: @Composable ()
                             enabled = draft.isNotBlank() && !busy
                         ) {
                             val text = draft.trim()
-                            submit {
-                                val name = profile(account).getString("name")
-                                    ?.takeIf { it.isNotBlank() } ?: "Участник"
-                                val ref = comments.add(mapOf(
-                                    "authorUid" to account, "authorName" to name, "text" to text,
-                                    "createdAt" to FieldValue.serverTimestamp()
-                                )).await()
-                                posted = posted + CommentEntry(ref.id, account, name, text, emptyMap(), Date())
-                                if (draft.trim() == text) draft = ""
+                            if (blockedCommentPattern.containsMatchIn(text)) {
+                                message = "Пожалуйста, уберите оскорбительные или нецензурные выражения и попробуйте снова."
+                            } else if (text.isNotEmpty()) {
+                                submit {
+                                    val name = profile(account).getString("name")
+                                        ?.takeIf { it.isNotBlank() } ?: "Участник"
+                                    val ref = comments.add(mapOf(
+                                        "authorUid" to account, "authorName" to name, "text" to text,
+                                        "createdAt" to FieldValue.serverTimestamp()
+                                    )).await()
+                                    posted = posted + CommentEntry(ref.id, account, name, text, emptyMap(), Date())
+                                    if (draft.trim() == text) draft = ""
+                                }
                             }
                         }
                     } else {
@@ -571,6 +578,11 @@ internal fun NewsCommunity(post: News, isAdmin: Boolean, article: @Composable ()
 }
 
 private const val COMMENTS_PAGE_SIZE = 20L
+
+private val blockedCommentPattern = Regex(
+    """(?<![\p{L}\p{M}\p{N}_])(?:бля(?:ть|д[\p{L}]*|ха)?|сука|мудак[\p{L}]*|пизд[\p{L}]*|хуй|ху[еяй][\p{L}]*|ёб[\p{L}]*|fuck[\p{L}]*|bitch(?:es)?|asshole[s]?)(?![\p{L}\p{M}\p{N}_])""",
+    RegexOption.IGNORE_CASE
+)
 
 private data class CommentEntry(
     val id: String, val author: String, val authorName: String, val text: String,
