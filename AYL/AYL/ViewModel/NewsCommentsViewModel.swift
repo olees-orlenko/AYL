@@ -25,6 +25,8 @@ final class NewsCommentsViewModel: ObservableObject {
     private let db = Firestore.firestore()
     private var lastDocument: DocumentSnapshot?
     private let pageSize = 20
+    private static let blockedCommentPattern =
+    #"\b(?:бля(?:ть|д[\p{L}]*|ха)?|сука|мудак[\p{L}]*|пизд[\p{L}]*|хуй|ху[еяй][\p{L}]*|ёб[\p{L}]*|fuck[\p{L}]*|bitch(?:es)?|asshole[s]?)\b"#
     private var cachedAuthorName: String?
     
     // MARK: - Loading (Pagination)
@@ -82,7 +84,7 @@ final class NewsCommentsViewModel: ObservableObject {
     }
     
     // MARK: - Reactions
-
+    
     func toggleReaction(_ comment: NewsComment, emoji: String, uid: String, newsId: String) {
         let isRemoving = comment.reactions[uid] == emoji
         let ref = db.collection("News").document(newsId).collection("comments").document(comment.id)
@@ -112,12 +114,28 @@ final class NewsCommentsViewModel: ObservableObject {
     
     // MARK: - Posting
     
-    func addComment(newsId: String, authorUid: String, text: String, completion: @escaping (Bool) -> Void) {
+    func addComment(
+        newsId: String,
+        authorUid: String,
+        text: String,
+        completion: @escaping (Bool) -> Void
+    ) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        
         guard !trimmed.isEmpty else {
             completion(false)
             return
         }
+        
+        guard trimmed.range(
+            of: Self.blockedCommentPattern,
+            options: [.regularExpression, .caseInsensitive]
+        ) == nil else {
+            errorMessage = "Пожалуйста, уберите оскорбительные или нецензурные выражения и попробуйте снова."
+            completion(false)
+            return
+        }
+        
         isSending = true
         errorMessage = ""
         resolveAuthorName(uid: authorUid) { [weak self] name in
@@ -209,7 +227,7 @@ final class NewsCommentsViewModel: ObservableObject {
     func banAuthorAndDeleteComments(uid: String) async throws -> Bool {
         let functions = Functions.functions()
         _ = try await functions.httpsCallable("banParticipant").call(["uid": uid])
-
+        
         do {
             _ = try await functions.httpsCallable("deleteBannedAuthorComments")
                 .call(["uid": uid])
@@ -217,7 +235,7 @@ final class NewsCommentsViewModel: ObservableObject {
             print("Comments: не удалось удалить все комментарии автора — \(error.localizedDescription)")
             return false
         }
-
+        
         comments.removeAll { $0.authorUid == uid }
         return true
     }

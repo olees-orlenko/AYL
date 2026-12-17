@@ -104,10 +104,17 @@ class NewsViewModel: ObservableObject {
     }
     
     func updateNews(
-        id: String, title: String, content: String, imageUrl: String, linkUrl: String,
-        isEvent: Bool = false, eventDate: Date? = nil, eventEndDate: Date? = nil,
-        eventCity: String? = nil, eventType: EventType? = nil
-    ) {
+        id: String,
+        title: String,
+        content: String,
+        imageUrl: String,
+        linkUrl: String,
+        isEvent: Bool = false,
+        eventDate: Date? = nil,
+        eventEndDate: Date? = nil,
+        eventCity: String? = nil,
+        eventType: EventType? = nil
+    ) async throws {
         var data: [String: Any] = [
             "title": title,
             "content": content,
@@ -115,11 +122,13 @@ class NewsViewModel: ObservableObject {
             "linkUrl": linkUrl,
             "isEvent": isEvent
         ]
+
         if isEvent, let eventDate {
             data["eventDate"] = Timestamp(date: eventDate)
         } else {
             data["eventDate"] = FieldValue.delete()
         }
+
         if isEvent, let eventDate, let eventEndDate, eventEndDate >= eventDate {
             data["eventEndDate"] = Timestamp(date: eventEndDate)
         } else {
@@ -138,13 +147,8 @@ class NewsViewModel: ObservableObject {
             data["eventType"] = FieldValue.delete()
         }
 
-        db.collection("News").document(id).updateData(data) { [weak self] error in
-            if let error = error {
-                print("Ошибка при обновлении новости: \(error.localizedDescription)")
-                return
-            }
-            self?.fetchData()
-        }
+        try await db.collection("News").document(id).updateData(data)
+        fetchData()
     }
     
     func deleteNews(id: String) {

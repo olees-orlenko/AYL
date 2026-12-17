@@ -13,9 +13,33 @@ service cloud.firestore {
       allow read: if true;
       allow write: if isAdmin();
     }
+    function newsEventHasEnded(data) {
+      let start = data.get('eventDate', null);
+      let end = data.get('eventEndDate', null);
+      return data.get('isEvent', false) == true && start is timestamp
+        && ((end is timestamp && end >= start)
+          ? end <= request.time
+          : (start + duration.value(3, 'h')).date()
+            < (request.time + duration.value(3, 'h')).date());
+    }
+
     match /News/{document=**} {
       allow read: if true;
       allow write: if isAdmin();
+    }
+    match /News/{newsId} {
+      allow update: if request.auth != null
+        && newsEventHasEnded(resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['eventCity', 'eventType', 'archiveDetails'])
+        && request.resource.data.archiveDetails is map
+        && request.resource.data.archiveDetails
+          .diff(resource.data.get('archiveDetails', {})).affectedKeys()
+          .hasOnly([
+            'title', 'eventDate', 'imageUrl', 'directorName',
+            'executiveDirectorName', 'adminTeamNames', 'gammaNames',
+            'facilitatorNames', 'delegateNames', 'photoUrls'
+          ]);
     }
     match /Regions/{document=**} {
       allow read: if true;

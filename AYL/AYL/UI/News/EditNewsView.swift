@@ -30,6 +30,9 @@ struct EditNewsView: View {
     @State private var contentError: String? = nil
     @State private var linkUrlError: String? = nil
     @State private var isOverallFormValid: Bool = false
+    @State private var isSaving = false
+    @State private var showingSaveError = false
+    @State private var saveErrorMessage = ""
     
     // MARK: - Init
     
@@ -218,6 +221,7 @@ struct EditNewsView: View {
                     }
                 }
             }
+            .disabled(isSaving)
             .navigationTitle("Редактировать новость")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -225,25 +229,46 @@ struct EditNewsView: View {
                     Button("Отмена") { dismiss() }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("Сохранить") {
-                        if isOverallFormValid {
-                            viewModel.updateNews(
-                                id: newsItem.id, title: title, content: content,
-                                imageUrl: imageUrl, linkUrl: linkUrl, isEvent: isEvent,
-                                eventDate: isEvent ? eventDate : nil,
-                                eventEndDate: isEvent && hasEventEndDate ? eventEndDate : nil,
-                                eventCity: isEvent ? eventCity : nil,
-                                eventType: isEvent ? eventType : nil
-                            )
-                            dismiss()
-                        }
+                    Button(isSaving ? "Сохраняем…" : "Сохранить") {
+                        Task { await saveNews() }
                     }
-                    .disabled(!isOverallFormValid)
+                    .disabled(!isOverallFormValid || isSaving)
                 }
             }
         }
+        .alert("Не удалось сохранить новость", isPresented: $showingSaveError) {
+            Button("Ок", role: .cancel) {}
+        } message: {
+            Text(saveErrorMessage)
+        }
         .onAppear {
             validateForm()
+        }
+    }
+    
+    @MainActor
+    private func saveNews() async {
+        guard isOverallFormValid, !isSaving else { return }
+        isSaving = true
+        defer { isSaving = false }
+
+        do {
+            try await viewModel.updateNews(
+                id: newsItem.id,
+                title: title,
+                content: content,
+                imageUrl: imageUrl,
+                linkUrl: linkUrl,
+                isEvent: isEvent,
+                eventDate: isEvent ? eventDate : nil,
+                eventEndDate: isEvent && hasEventEndDate ? eventEndDate : nil,
+                eventCity: isEvent ? eventCity : nil,
+                eventType: isEvent ? eventType : nil
+            )
+            dismiss()
+        } catch {
+            saveErrorMessage = error.localizedDescription
+            showingSaveError = true
         }
     }
 }

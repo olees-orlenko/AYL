@@ -5,6 +5,7 @@
 //  Created by Олеся Орленко on 16.09.2026.
 //
 
+import Foundation
 import FirebaseFirestore
 import FirebaseFunctions
 public import Combine
@@ -52,7 +53,24 @@ final class CommentReportsAdminViewModel: ObservableObject {
     }
     
     func deleteCommentAndBanAuthor(_ report: CommentReport) async throws -> Bool {
-        let uid = report.commentAuthorUid
+        let comment = try await db.collection("News")
+            .document(report.newsId)
+            .collection("comments")
+            .document(report.commentId)
+            .getDocument(source: .server)
+
+        guard let uid = comment.data()?["authorUid"] as? String,
+              !uid.isEmpty,
+              uid == report.commentAuthorUid else {
+            throw NSError(
+                domain: "CommentReportsModeration",
+                code: 1,
+                userInfo: [
+                    NSLocalizedDescriptionKey:
+                        "Исходный комментарий удалён или автор в жалобе не совпадает с автором комментария."
+                ]
+            )
+        }
         let functions = Functions.functions()
         _ = try await functions.httpsCallable("banParticipant").call(["uid": uid])
 

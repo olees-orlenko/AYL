@@ -41,7 +41,6 @@ struct EventDetailView: View {
     }
     
     private var canEdit: Bool {
-        if event.sourceNewsId != nil { return authManager.isAdminLoggedIn }
         return authManager.isParticipantLoggedIn || authManager.isAdminLoggedIn
     }
     
@@ -96,7 +95,7 @@ struct EventDetailView: View {
             Text("Это действие нельзя отменить.")
         }
         .onAppear {
-            guard event.sourceNewsId == nil else { return }
+            guard authManager.isParticipantLoggedIn else { return }
             viewModel.checkParticipated(in: event, uid: authManager.currentUserId) { result in
                 hasParticipated = result
             }
@@ -167,7 +166,7 @@ struct EventDetailView: View {
     
     @ViewBuilder
     private var participationButton: some View {
-        if authManager.isParticipantLoggedIn, event.sourceNewsId == nil {
+        if authManager.isParticipantLoggedIn {
             Button {
                 showingRoleSelection = true
             } label: {

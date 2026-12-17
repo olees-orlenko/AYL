@@ -25,6 +25,7 @@ struct NewsCommentsView: View {
     @State private var newCommentText = ""
     @State private var showingReportConfirmation = false
     @State private var reactingComment: NewsComment? = nil
+    @State private var showingSendError = false
     @FocusState private var isInputFocused: Bool
     
     private var visibleComments: [NewsComment] {
@@ -109,6 +110,11 @@ struct NewsCommentsView: View {
                 Button("Ок", role: .cancel) {}
             } message: {
                 Text("Спасибо, мы проверим этот комментарий.")
+            }
+            .alert("Комментарий не отправлен", isPresented: $showingSendError) {
+                Button("Ок", role: .cancel) {}
+            } message: {
+                Text(viewModel.errorMessage)
             }
             .overlay {
                 if let comment = reactingComment {
@@ -322,11 +328,14 @@ struct NewsCommentsView: View {
     }
     
     private func send() {
-        guard let uid = authManager.currentUserId else { return }
-        isInputFocused = false
+        guard let uid = authManager.currentUserId, isCommentValid else { return }
+
         viewModel.addComment(newsId: newsId, authorUid: uid, text: newCommentText) { success in
             if success {
                 newCommentText = ""
+                isInputFocused = false
+            } else {
+                showingSendError = true
             }
         }
     }

@@ -232,8 +232,7 @@ struct EventFormView: View {
     }
     
     private func save() {
-        guard let uid = authManager.currentUserId,
-              !isFromNews || authManager.isAdminLoggedIn else { return }
+        guard let uid = authManager.currentUserId else { return }
         isUploading = true
         let eventId = existingEvent?.id ?? UUID().uuidString
         

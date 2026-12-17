@@ -27,6 +27,7 @@ struct ProfileView: View {
     @State private var showingAddParticipation = false
     @State private var showingCertificateAdmin = false
     @State private var showingDeleteAccount = false
+    @State private var showingPersonalDataPolicy = false
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var isUploadingPhoto = false
     @State private var showingSignupError = false
@@ -80,6 +81,9 @@ struct ProfileView: View {
             }
             .sheet(isPresented: $showingDeleteAccount) {
                 DeleteAccountView(viewModel: viewModel)
+            }
+            .sheet(isPresented: $showingPersonalDataPolicy) {
+                PersonalDataPolicyView()
             }
             .sheet(isPresented: $showingBlockedUsers) {
                 if let uid = authManager.currentUserId {
@@ -178,6 +182,11 @@ struct ProfileView: View {
             headerSection
             pushSettingsSection
             stateBody
+            Button("Политика обработки персональных данных") {
+                showingPersonalDataPolicy = true
+            }
+            .font(.footnote)
+            .frame(maxWidth: .infinity)
         }
     }
     

@@ -127,20 +127,42 @@ export const convertPastEventSignups = onSchedule(
     }
 
     for (const doc of snapshot.docs) {
-      const signup = doc.data();
       const participantRef = doc.ref.parent.parent;
       if (!participantRef) {
         continue;
       }
       try {
-        await participantRef.collection("participations").add({
-          eventTitle: signup.eventTitle,
-          eventDate: signup.eventDate,
-          role: signup.role,
-          newsId: signup.newsId ?? null,
-          createdAt: Timestamp.now(),
+        await db.runTransaction(async (transaction) => {
+          const currentSignup = await transaction.get(doc.ref);
+          const signup = currentSignup.data();
+          if (!signup) {
+            return;
+          }
+
+          const newsId = typeof signup.newsId === "string" && signup.newsId
+            ? signup.newsId
+            : doc.id;
+          const participations = participantRef.collection("participations");
+          const participationRef = participations.doc("news-" + newsId);
+          const participation = await transaction.get(participationRef);
+
+          if (!participation.exists) {
+            const existing = await transaction.get(
+              participations.where("newsId", "==", newsId).limit(1)
+            );
+            if (existing.empty) {
+              transaction.create(participationRef, {
+                eventTitle: signup.eventTitle,
+                eventDate: signup.eventDate,
+                role: signup.role,
+                newsId,
+                createdAt: Timestamp.now(),
+              });
+            }
+          }
+
+          transaction.delete(doc.ref);
         });
-        await doc.ref.delete();
         logger.info(`convertPastEventSignups: запись ${doc.id} участника ${participantRef.id} перенесена в участие`);
       } catch (error) {
         logger.error(`convertPastEventSignups: ошибка переноса ${doc.id} участника ${participantRef.id}`, error);

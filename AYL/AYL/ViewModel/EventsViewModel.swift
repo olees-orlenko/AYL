@@ -249,7 +249,7 @@ final class EventsViewModel: ObservableObject {
             "eventTitle": event.displayTitle,
             "eventDate": Timestamp(date: event.eventDate),
             "role": role.rawValue,
-            "newsId": event.id,
+            "newsId": event.sourceNewsId ?? event.id,
             "createdAt": FieldValue.serverTimestamp()
         ]
         db.collection("participants").document(uid)
@@ -261,8 +261,24 @@ final class EventsViewModel: ObservableObject {
     
     func checkParticipated(in event: Event, uid: String?, completion: @escaping (Bool) -> Void) {
         guard let uid else { completion(false); return }
-        db.collection("participants").document(uid)
-            .collection("participations").document(event.id)
-            .getDocument { snapshot, _ in completion(snapshot?.exists == true) }
+        let participations = db.collection("participants").document(uid)
+            .collection("participations")
+        participations.document(event.id).getDocument { snapshot, _ in
+            if snapshot?.exists == true {
+                completion(true)
+                return
+            }
+
+            guard let newsId = event.sourceNewsId else {
+                completion(false)
+                return
+            }
+
+            // Older automatic transfers used random document IDs.
+            participations.whereField("newsId", isEqualTo: newsId).limit(to: 1)
+                .getDocuments { snapshot, _ in
+                    completion(snapshot?.isEmpty == false)
+                }
+        }
     }
 }
