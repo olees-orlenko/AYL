@@ -89,6 +89,7 @@ import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
+import com.tuberosus.ayl.feature.participant.BannedAuthorCleanupException
 import com.tuberosus.ayl.feature.participant.EventPhoneCalendar
 import com.tuberosus.ayl.feature.participant.ParticipantData
 import com.tuberosus.ayl.feature.participant.RemoteContent
@@ -113,6 +114,7 @@ internal fun NewsCommunity(post: News, isAdmin: Boolean, article: @Composable ()
     var profileSnapshot by remember(uid) { mutableStateOf<DocumentSnapshot?>(null) }
     var removedComments by remember(newsId, uid) { mutableStateOf(setOf<String>()) }
     var blockedAuthors by remember(newsId, uid) { mutableStateOf(setOf<String>()) }
+    var removedAuthors by remember(newsId, uid) { mutableStateOf(setOf<String>()) }
     var reactionEdits by remember(newsId, uid) { mutableStateOf(mapOf<String, String?>()) }
     var posted by remember(newsId, uid) { mutableStateOf(listOf<CommentEntry>()) }
     var showComments by rememberSaveable(newsId) { mutableStateOf(false) }
@@ -139,6 +141,8 @@ internal fun NewsCommunity(post: News, isAdmin: Boolean, article: @Composable ()
                 message = success
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: BannedAuthorCleanupException) {
+                message = e.message.orEmpty()
             } catch (_: Exception) {
                 message = "Не удалось выполнить действие. Попробуйте ещё раз."
             } finally {
@@ -362,7 +366,10 @@ internal fun NewsCommunity(post: News, isAdmin: Boolean, article: @Composable ()
                             }
 
                             val visible = (posted.asReversed() + records.map(::commentEntry))
-                                .distinctBy { it.id }.filterNot { it.id in removedComments || it.author in blockedAuthors }
+                                .distinctBy { it.id }
+                                .filterNot {
+                                    it.id in removedComments || it.author in blockedAuthors || it.author in removedAuthors
+                                }
                             if (visible.isEmpty() && !hasMore) Text("Комментариев пока нет")
                             for (comment in visible) {
                                 key(comment.id) {
@@ -397,18 +404,24 @@ internal fun NewsCommunity(post: News, isAdmin: Boolean, article: @Composable ()
                                         }
                                         if (account != null && author.isNotBlank() && author != account) {
                                             add(CommentAction("Заблокировать", R.drawable.ic_news_person_block, Color(0xFFE94540)) {
-                                                val commentToDelete = if (isAdmin) comments.document(comment.id) else null
-                                                confirmationTitle = if (commentToDelete != null) {
-                                                    "Заблокировать автора и удалить комментарий?"
-                                                } else "Заблокировать автора?"
-                                                val success = if (commentToDelete != null) {
-                                                    "Автор заблокирован, комментарий удалён"
-                                                } else "Пользователь заблокирован"
-                                                confirmation = { submit(success) {
-                                                    data.blockInComments(account, author, authorName, commentToDelete)
-                                                    blockedAuthors = blockedAuthors + author
-                                                    if (commentToDelete != null) removedComments = removedComments + comment.id
-                                                } }
+                                                if (isAdmin) {
+                                                    confirmationTitle = "Заблокировать автора и удалить все его комментарии и жалобы на них?"
+                                                    confirmation = {
+                                                        submit("Аккаунт заблокирован. Комментарии и жалобы удалены.") {
+                                                            data.banAuthorAndDeleteComments(author)
+                                                            removedAuthors = removedAuthors + author
+                                                            revealedComment = null
+                                                        }
+                                                    }
+                                                } else {
+                                                    confirmationTitle = "Заблокировать автора?"
+                                                    confirmation = {
+                                                        submit("Пользователь заблокирован") {
+                                                            data.blockInComments(account, author, authorName)
+                                                            blockedAuthors = blockedAuthors + author
+                                                        }
+                                                    }
+                                                }
                                             })
                                             add(CommentAction("Пожаловаться", R.drawable.ic_news_flag, Color(0xFFF39540)) {
                                                 submit {

@@ -85,21 +85,23 @@ private fun ModerationDialog(uid: String, section: ModerationSection, onClose: (
     val scope = rememberCoroutineScope()
     var version by remember(section) { mutableIntStateOf(0) }
     var busy by remember(section) { mutableStateOf(false) }
-    var failed by remember(section) { mutableStateOf(false) }
+    var actionError by remember(section) { mutableStateOf<String?>(null) }
     var confirm by remember(section) { mutableStateOf<ModerationAction?>(null) }
     var editor by remember(section) { mutableStateOf<QuizEditor?>(null) }
 
     fun execute(operation: suspend () -> Unit) {
         busy = true
-        failed = false
+        actionError = null
         scope.launch {
             try {
                 operation()
                 version++
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: BannedAuthorCleanupException) {
+                actionError = e.message
             } catch (_: Exception) {
-                failed = true
+                actionError = "Не удалось выполнить действие"
             } finally {
                 busy = false
             }
@@ -160,9 +162,7 @@ private fun ModerationDialog(uid: String, section: ModerationSection, onClose: (
                     ModerationAction("Заблокировать автора и удалить все его комментарии?") {
                         // Verify the author against the comment before using the reported UID.
                         check(comment.get().await().getString("authorUid") == author)
-                        val functions = FirebaseFunctions.getInstance()
-                        functions.getHttpsCallable("banParticipant").call(mapOf("uid" to author)).await()
-                        functions.getHttpsCallable("deleteBannedAuthorComments").call(mapOf("uid" to author)).await()
+                        participantData.banAuthorAndDeleteComments(author)
                     }
                 } else null
                 CommentReportRow(
@@ -208,7 +208,7 @@ private fun ModerationDialog(uid: String, section: ModerationSection, onClose: (
             }) else null
         ) {
             Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-                if (failed) Text("Не удалось выполнить действие", color = MaterialTheme.colorScheme.error)
+                actionError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 RemoteContent("$uid/$section/$version", "Не удалось загрузить список", {
                     val documents = when (section) {
                         ModerationSection.Certificates -> db.collection("CertificateRequests").whereEqualTo("status", "pending")
@@ -246,8 +246,7 @@ private fun ModerationDialog(uid: String, section: ModerationSection, onClose: (
                             if (block.accountBan) {
                                 TextButton(enabled = !busy, onClick = {
                                     confirm = ModerationAction("Удалить все комментарии этого автора?") {
-                                        FirebaseFunctions.getInstance().getHttpsCallable("deleteBannedAuthorComments")
-                                            .call(mapOf("uid" to block.uid)).await()
+                                        participantData.deleteBannedAuthorComments(block.uid)
                                     }
                                 }) {
                                     Text("Удалить все комментарии", color = MaterialTheme.colorScheme.error)

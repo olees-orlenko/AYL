@@ -36,6 +36,9 @@ fun NewsDto.toNews() = News(
     linkUrl = linkUrl,
     isEvent = isEvent,
     eventDate = eventDate?.toDate()?.time,
+    eventEndDate = eventEndDate?.toDate()?.time,
+    eventCity = eventCity,
+    eventType = eventType,
 )
 
 fun News.toNewsDto() = NewsDto(
@@ -47,6 +50,9 @@ fun News.toNewsDto() = NewsDto(
     linkUrl = linkUrl,
     isEvent = isEvent,
     eventDate = eventDate?.takeIf { isEvent }?.let { Timestamp(Date(it)) },
+    eventEndDate = eventEndDate?.takeIf { isEvent }?.let { Timestamp(Date(it)) },
+    eventCity = eventCity?.takeIf { isEvent },
+    eventType = eventType?.takeIf { isEvent },
 )
 
 fun GalleryPhotoDto.toGalleryPhoto() = GalleryPhoto(

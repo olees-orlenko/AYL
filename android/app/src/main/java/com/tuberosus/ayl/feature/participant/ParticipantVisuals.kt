@@ -54,8 +54,7 @@ import coil3.compose.AsyncImage
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
-import com.google.firebase.storage.FirebaseStorage
-import com.google.firebase.storage.StorageMetadata
+import com.tuberosus.ayl.data.remote.storage.uploadJpegBytes
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -182,9 +181,7 @@ internal suspend fun uploadJpeg(context: Context, uri: Uri, path: String): Strin
             bitmap.recycle()
         }
     }
-    val ref = FirebaseStorage.getInstance().reference.child(path)
-    ref.putBytes(jpg, StorageMetadata.Builder().setContentType("image/jpeg").build()).await()
-    return ref.downloadUrl.await().toString()
+    return uploadJpegBytes(jpg, path)
 }
 
 @Composable
