@@ -20,16 +20,15 @@ struct EditNewsView: View {
     @State private var content: String = ""
     @State private var linkUrl: String = ""
     @State private var isEvent: Bool = false
+    @State private var eventCity = ""
+    @State private var eventType: EventType = .conference
     @State private var eventDate: Date = Date().addingTimeInterval(60 * 60 * 24)
+    @State private var hasEventEndDate = false
+    @State private var eventEndDate = Date().addingTimeInterval(2 * 24 * 60 * 60)
     @State private var titleError: String? = nil
     @State private var imageUrlError: String? = nil
     @State private var contentError: String? = nil
     @State private var linkUrlError: String? = nil
-    private var areMandatoryFieldsFilled: Bool {
-        !title.trimmingCharacters(in: .whitespaces).isEmpty &&
-        !imageUrl.trimmingCharacters(in: .whitespaces).isEmpty &&
-        !content.trimmingCharacters(in: .whitespaces).isEmpty
-    }
     @State private var isOverallFormValid: Bool = false
     
     // MARK: - Init
@@ -42,14 +41,21 @@ struct EditNewsView: View {
         _content = State(initialValue: newsItem.content)
         _linkUrl = State(initialValue: newsItem.linkUrl)
         _isEvent = State(initialValue: newsItem.isEvent)
-        _eventDate = State(initialValue: newsItem.eventDate ?? Date().addingTimeInterval(60 * 60 * 24))
+        _eventCity = State(initialValue: newsItem.eventCity ?? "")
+        _eventType = State(initialValue: newsItem.eventType ?? .conference)
+        let start = newsItem.eventDate ?? Date().addingTimeInterval(60 * 60 * 24)
+        _eventDate = State(initialValue: start)
+        _hasEventEndDate = State(initialValue: newsItem.eventEndDate != nil)
+        _eventEndDate = State(initialValue: max(start, newsItem.eventEndDate ?? NewsItem.defaultEventEnd(after: start)))
     }
     
     // MARK: - Validation
     
     func validateForm() {
         var isValid = true
-        if title.trimmingCharacters(in: .whitespaces).isEmpty {
+        if title == newsItem.title {
+            titleError = nil
+        } else if title.trimmingCharacters(in: .whitespaces).isEmpty {
             titleError = "Заголовок новости не может быть пустым."
             isValid = false
         } else if title.count > 100 {
@@ -59,7 +65,9 @@ struct EditNewsView: View {
             titleError = nil
         }
         let trimmedImageUrl = imageUrl.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmedImageUrl.isEmpty {
+        if imageUrl == newsItem.imageUrl {
+            imageUrlError = nil
+        } else if trimmedImageUrl.isEmpty {
             imageUrlError = "Ссылка на фото не может быть пустой."
             isValid = false
         } else if !isValidUrl(trimmedImageUrl) {
@@ -71,7 +79,9 @@ struct EditNewsView: View {
         } else {
             imageUrlError = nil
         }
-        if content.trimmingCharacters(in: .whitespaces).isEmpty {
+        if content == newsItem.content {
+            contentError = nil
+        } else if content.trimmingCharacters(in: .whitespaces).isEmpty {
             contentError = "Текст новости не может быть пустым."
             isValid = false
         } else if content.count < 20 {
@@ -84,7 +94,7 @@ struct EditNewsView: View {
             contentError = nil
         }
         let trimmedLinkUrl = linkUrl.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedLinkUrl.isEmpty && !isValidUrl(trimmedLinkUrl) {
+        if linkUrl != newsItem.linkUrl && !trimmedLinkUrl.isEmpty && !isValidUrl(trimmedLinkUrl) {
             linkUrlError = "Неверный формат ссылки. Должна начинаться с http:// или https://."
             isValid = false
         } else {
@@ -147,7 +157,35 @@ struct EditNewsView: View {
                 Section(header: Text("Push-уведомления")) {
                     Toggle("Это конференция/тренинг", isOn: $isEvent)
                     if isEvent {
-                        DatePicker("Дата и время мероприятия", selection: $eventDate, displayedComponents: [.date, .hourAndMinute])
+                        Picker("Тип мероприятия", selection: $eventType) {
+                            ForEach(EventType.allCases) { type in
+                                Text(type.displayName).tag(type)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        TextField("Город (необязательно)", text: $eventCity)
+                            .textContentType(.addressCity)
+                        DatePicker("Начало мероприятия", selection: $eventDate, displayedComponents: [.date, .hourAndMinute])
+                            .onChange(of: eventDate) { _, newStart in
+                                if hasEventEndDate {
+                                    eventEndDate = max(eventEndDate, newStart)
+                                }
+                            }
+                        Toggle("Указать окончание", isOn: $hasEventEndDate)
+                            .onChange(of: hasEventEndDate) { _, enabled in
+                                if enabled {
+                                    eventEndDate = NewsItem.defaultEventEnd(after: eventDate)
+                                }
+                            }
+                        if hasEventEndDate {
+                            DatePicker(
+                                "Окончание мероприятия", selection: $eventEndDate,
+                                in: eventDate..., displayedComponents: [.date, .hourAndMinute]
+                            )
+                        }
+                        Text("Без времени окончания новость появится в архиве после окончания дня мероприятия по Москве.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                         Text("Подписчикам придёт push о мероприятии и напоминание за день до даты выше.")
                             .font(.caption)
                             .foregroundColor(.gray)
@@ -189,11 +227,18 @@ struct EditNewsView: View {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("Сохранить") {
                         if isOverallFormValid {
-                            viewModel.updateNews(id: newsItem.id, title: title, content: content, imageUrl: imageUrl, linkUrl: linkUrl, isEvent: isEvent, eventDate: isEvent ? eventDate : nil)
+                            viewModel.updateNews(
+                                id: newsItem.id, title: title, content: content,
+                                imageUrl: imageUrl, linkUrl: linkUrl, isEvent: isEvent,
+                                eventDate: isEvent ? eventDate : nil,
+                                eventEndDate: isEvent && hasEventEndDate ? eventEndDate : nil,
+                                eventCity: isEvent ? eventCity : nil,
+                                eventType: isEvent ? eventType : nil
+                            )
                             dismiss()
                         }
                     }
-                    .disabled(!areMandatoryFieldsFilled || !isOverallFormValid)
+                    .disabled(!isOverallFormValid)
                 }
             }
         }

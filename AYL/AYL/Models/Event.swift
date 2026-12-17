@@ -37,6 +37,7 @@ struct Event: Identifiable, Hashable {
     let photoUrls: [String]
     let authorUid: String
     let createdAt: Date
+    let sourceNewsId: String?
     
     init(
         id: String,
@@ -53,7 +54,8 @@ struct Event: Identifiable, Hashable {
         delegateNames: String = "",
         photoUrls: [String] = [],
         authorUid: String,
-        createdAt: Date = Date()
+        createdAt: Date = Date(),
+        sourceNewsId: String? = nil
     ) {
         self.id = id
         self.type = type
@@ -70,6 +72,7 @@ struct Event: Identifiable, Hashable {
         self.photoUrls = photoUrls
         self.authorUid = authorUid
         self.createdAt = createdAt
+        self.sourceNewsId = sourceNewsId
     }
     
     var formattedDate: String {
@@ -80,9 +83,11 @@ struct Event: Identifiable, Hashable {
     }
     
     var displayTitle: String {
-        title.trimmingCharacters(in: .whitespaces).isEmpty
-        ? "\(type.displayName) — \(city)"
-        : title
+        if !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return title
+        }
+        if sourceNewsId != nil { return type.displayName }
+        return "\(type.displayName) — \(city)"
     }
     
     var participantRows: [(label: String, value: String)] {

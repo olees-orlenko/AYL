@@ -39,9 +39,10 @@ struct EventFormView: View {
     @State private var isUploading = false
     
     private var isFormValid: Bool {
-        !city.trimmingCharacters(in: .whitespaces).isEmpty
+        isFromNews || !city.trimmingCharacters(in: .whitespaces).isEmpty
     }
     
+    private var isFromNews: Bool { existingEvent?.sourceNewsId != nil }
     private var isEditing: Bool { existingEvent != nil }
     
     // MARK: - Body
@@ -231,7 +232,8 @@ struct EventFormView: View {
     }
     
     private func save() {
-        guard let uid = authManager.currentUserId else { return }
+        guard let uid = authManager.currentUserId,
+              !isFromNews || authManager.isAdminLoggedIn else { return }
         isUploading = true
         let eventId = existingEvent?.id ?? UUID().uuidString
         
@@ -261,7 +263,9 @@ struct EventFormView: View {
                     facilitatorNames: facilitatorNames,
                     delegateNames: delegateNames,
                     photoUrls: existingPhotoUrls + uploadedUrls,
-                    authorUid: existingEvent?.authorUid ?? uid
+                    authorUid: existingEvent?.authorUid ?? uid,
+                    sourceNewsId: existingEvent?.sourceNewsId,
+                    replacesArchiveCover: coverUrl != nil
                 ) { success in
                     isUploading = false
                     if success { dismiss() }

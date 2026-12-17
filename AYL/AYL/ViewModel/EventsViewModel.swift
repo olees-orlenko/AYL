@@ -13,11 +13,15 @@ internal import Combine
 final class EventsViewModel: ObservableObject {
     
     @Published var events: [Event] = []
+    @Published private(set) var pastNewsEvents: [Event] = []
+    @Published private(set) var isLoadingPastNewsEvents = false
+    @Published private(set) var pastNewsEventsLoadFailed = false
     @Published var isLoading = false
     @Published var isSaving = false
     @Published var errorMessage = ""
     
     private let db = Firestore.firestore()
+    private var pastNewsRequestID: UUID?
     
     // MARK: - Fetch
     
@@ -37,6 +41,59 @@ final class EventsViewModel: ObservableObject {
             }
     }
     
+    func fetchPastNewsEvents(replacingPending: Bool = false) {
+        guard !isLoadingPastNewsEvents || replacingPending else { return }
+        let requestID = UUID()
+        pastNewsRequestID = requestID
+        isLoadingPastNewsEvents = true
+        pastNewsEventsLoadFailed = false
+        let now = Date()
+
+        db.collection("News")
+            .whereField("isEvent", isEqualTo: true)
+            .whereField("eventDate", isLessThanOrEqualTo: Timestamp(date: now))
+            .order(by: "eventDate")
+            .getDocuments { [weak self] snapshot, error in
+                guard let self, self.pastNewsRequestID == requestID else { return }
+                self.isLoadingPastNewsEvents = false
+                if let error {
+                    self.pastNewsEventsLoadFailed = true
+                    print("Events: не удалось загрузить мероприятия из новостей — \(error.localizedDescription)")
+                    return
+                }
+
+                self.pastNewsEvents = (snapshot?.documents ?? []).compactMap { document in
+                    Self.parseArchivedNews(document, asOf: now)
+                }
+            }
+    }
+
+    private static func parseArchivedNews(_ document: QueryDocumentSnapshot, asOf now: Date) -> Event? {
+        let news = NewsViewModel.parseNews(document)
+        guard let end = news.archiveDate, end <= now, let start = news.eventDate else { return nil }
+
+        let details = document.data()["archiveDetails"] as? [String: Any] ?? [:]
+        let newsCover = news.imageUrl.isEmpty ? nil : news.imageUrl
+        return Event(
+            id: "news-\(news.id)",
+            type: news.eventType ?? .conference,
+            title: details["title"] as? String ?? "",
+            city: news.eventCity ?? "",
+            eventDate: (details["eventDate"] as? Timestamp)?.dateValue() ?? start,
+            imageUrl: details["imageUrl"] as? String ?? newsCover,
+            directorName: details["directorName"] as? String ?? "",
+            executiveDirectorName: details["executiveDirectorName"] as? String ?? "",
+            adminTeamNames: details["adminTeamNames"] as? String ?? "",
+            gammaNames: details["gammaNames"] as? String ?? "",
+            facilitatorNames: details["facilitatorNames"] as? String ?? "",
+            delegateNames: details["delegateNames"] as? String ?? "",
+            photoUrls: details["photoUrls"] as? [String] ?? [],
+            authorUid: "",
+            createdAt: news.date,
+            sourceNewsId: news.id
+        )
+    }
+
     private static func parse(_ doc: QueryDocumentSnapshot) -> Event? {
         let data = doc.data()
         guard let typeRaw = data["type"] as? String,
@@ -82,6 +139,8 @@ final class EventsViewModel: ObservableObject {
         delegateNames: String,
         photoUrls: [String],
         authorUid: String,
+        sourceNewsId: String? = nil,
+        replacesArchiveCover: Bool = false,
         completion: @escaping (Bool) -> Void
     ) {
         isSaving = true
@@ -103,6 +162,36 @@ final class EventsViewModel: ObservableObject {
         if let imageUrl {
             data["imageUrl"] = imageUrl
         }
+        if let sourceNewsId {
+            data.removeValue(forKey: "type")
+            data.removeValue(forKey: "city")
+            data.removeValue(forKey: "authorUid")
+
+            if !replacesArchiveCover {
+                data.removeValue(forKey: "imageUrl")
+            }
+
+            var newsData: [String: Any] = [
+                "eventType": type.rawValue,
+                "eventCity": NewsItem.normalizedEventCity(city).map { $0 as Any } ?? FieldValue.delete()
+            ]
+            for (field, value) in data {
+                newsData["archiveDetails.\(field)"] = value
+            }
+            db.collection("News").document(sourceNewsId).updateData(newsData) { [weak self] error in
+                guard let self else { return }
+                self.isSaving = false
+                if let error {
+                    self.errorMessage = error.localizedDescription
+                    completion(false)
+                    return
+                }
+                self.fetchPastNewsEvents(replacingPending: true)
+                completion(true)
+            }
+            return
+        }
+
         data[isNew ? "createdAt" : "updatedAt"] = FieldValue.serverTimestamp()
         
         db.collection("Events").document(id).setData(data, merge: true) { [weak self] error in

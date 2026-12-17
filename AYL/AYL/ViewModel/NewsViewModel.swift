@@ -38,24 +38,27 @@ class NewsViewModel: ObservableObject {
                     return
                 }
                 guard let documents = querySnapshot?.documents else { return }
-                self.news = documents.compactMap { doc -> NewsItem? in
-                    let data = doc.data()
-                    let timestamp = data["date"] as? Timestamp ?? Timestamp()
-                    let eventTimestamp = data["eventDate"] as? Timestamp
-                    return NewsItem(
-                        id: doc.documentID,
-                        title: data["title"] as? String ?? "",
-                        content: data["content"] as? String ?? "",
-                        imageUrl: data["imageUrl"] as? String ?? "",
-                        date: timestamp.dateValue(),
-                        linkUrl: data["linkUrl"] as? String ?? "",
-                        isEvent: data["isEvent"] as? Bool ?? false,
-                        eventDate: eventTimestamp?.dateValue()
-                    )
-                }
+                self.news = documents.map { Self.parseNews($0) }
             }
     }
-    
+
+    static func parseNews(_ document: QueryDocumentSnapshot) -> NewsItem {
+        let data = document.data()
+        return NewsItem(
+            id: document.documentID,
+            title: data["title"] as? String ?? "",
+            content: data["content"] as? String ?? "",
+            imageUrl: data["imageUrl"] as? String ?? "",
+            date: (data["date"] as? Timestamp ?? Timestamp()).dateValue(),
+            linkUrl: data["linkUrl"] as? String ?? "",
+            isEvent: data["isEvent"] as? Bool ?? false,
+            eventDate: (data["eventDate"] as? Timestamp)?.dateValue(),
+            eventEndDate: (data["eventEndDate"] as? Timestamp)?.dateValue(),
+            eventCity: data["eventCity"] as? String,
+            eventType: (data["eventType"] as? String).flatMap { EventType(rawValue: $0) }
+        )
+    }
+
     // MARK: - Admin Actions (Add/Delete)
     
     func uploadNewsPhoto(_ bytes: Data, photoID: String) async throws -> String {
@@ -68,7 +71,8 @@ class NewsViewModel: ObservableObject {
 
     func addNews(
         id: String, title: String, content: String, imageUrl: String,
-        linkUrl: String, isEvent: Bool, eventDate: Date?
+        linkUrl: String, isEvent: Bool, eventDate: Date?, eventEndDate: Date? = nil,
+        eventCity: String? = nil, eventType: EventType? = nil
     ) async throws {
         var data: [String: Any] = [
             "title": title,
@@ -83,11 +87,27 @@ class NewsViewModel: ObservableObject {
             data["eventDate"] = Timestamp(date: eventDate)
         }
 
+        if isEvent, let eventDate, let eventEndDate, eventEndDate >= eventDate {
+            data["eventEndDate"] = Timestamp(date: eventEndDate)
+        }
+
+        if isEvent, let eventCity = NewsItem.normalizedEventCity(eventCity) {
+            data["eventCity"] = eventCity
+        }
+
+        if isEvent, let eventType {
+            data["eventType"] = eventType.rawValue
+        }
+
         try await db.collection("News").document(id).setData(data)
         fetchData()
     }
     
-    func updateNews(id: String, title: String, content: String, imageUrl: String, linkUrl: String, isEvent: Bool = false, eventDate: Date? = nil) {
+    func updateNews(
+        id: String, title: String, content: String, imageUrl: String, linkUrl: String,
+        isEvent: Bool = false, eventDate: Date? = nil, eventEndDate: Date? = nil,
+        eventCity: String? = nil, eventType: EventType? = nil
+    ) {
         var data: [String: Any] = [
             "title": title,
             "content": content,
@@ -100,6 +120,24 @@ class NewsViewModel: ObservableObject {
         } else {
             data["eventDate"] = FieldValue.delete()
         }
+        if isEvent, let eventDate, let eventEndDate, eventEndDate >= eventDate {
+            data["eventEndDate"] = Timestamp(date: eventEndDate)
+        } else {
+            data["eventEndDate"] = FieldValue.delete()
+        }
+
+        if isEvent, let eventCity = NewsItem.normalizedEventCity(eventCity) {
+            data["eventCity"] = eventCity
+        } else {
+            data["eventCity"] = FieldValue.delete()
+        }
+
+        if isEvent, let eventType {
+            data["eventType"] = eventType.rawValue
+        } else if !isEvent {
+            data["eventType"] = FieldValue.delete()
+        }
+
         db.collection("News").document(id).updateData(data) { [weak self] error in
             if let error = error {
                 print("Ошибка при обновлении новости: \(error.localizedDescription)")

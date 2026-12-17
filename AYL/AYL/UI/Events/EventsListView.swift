@@ -14,6 +14,7 @@ struct EventsListView: View {
     @StateObject private var viewModel = EventsViewModel()
     @EnvironmentObject var authManager: AuthManager
     @State private var cityFilter = ""
+    @State private var typeFilter: EventType? = nil
     @State private var showingDateFilter = false
     @State private var dateFrom: Date = Calendar.current.date(byAdding: .year, value: -1, to: Date()) ?? Date()
     @State private var dateTo: Date = Date()
@@ -21,21 +22,29 @@ struct EventsListView: View {
     @State private var showingFilters = false
     
     private var hasActiveFilters: Bool {
-        !cityFilter.trimmingCharacters(in: .whitespaces).isEmpty || showingDateFilter
+        typeFilter != nil ||
+        !cityFilter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+        showingDateFilter
     }
     
     private var filteredEvents: [Event] {
-        viewModel.events.filter { event in
-            let trimmedCity = cityFilter.trimmingCharacters(in: .whitespaces)
-            let matchesCity = trimmedCity.isEmpty || event.city.localizedCaseInsensitiveContains(trimmedCity)
-            guard matchesCity else { return false }
-            guard showingDateFilter else { return true }
-            let from = Calendar.current.startOfDay(for: dateFrom)
-            let to = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: dateTo)) ?? dateTo
-            return event.eventDate >= from && event.eventDate <= to
-        }
+        let city = cityFilter.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (viewModel.events + viewModel.pastNewsEvents)
+            .filter { event in
+                let matchesCity = city.isEmpty || event.city.localizedCaseInsensitiveContains(city)
+                let matchesType = typeFilter.map { event.type == $0 } ?? true
+                return matchesType && matchesCity && matchesDateFilter(event.eventDate)
+            }
+            .sorted { $0.eventDate > $1.eventDate }
     }
-    
+
+    private func matchesDateFilter(_ date: Date) -> Bool {
+        guard showingDateFilter else { return true }
+        let from = Calendar.current.startOfDay(for: dateFrom)
+        let to = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: dateTo)) ?? dateTo
+        return date >= from && date <= to
+    }
+
     private var conferences: [Event] { filteredEvents.filter { $0.type == .conference } }
     private var trainings: [Event] { filteredEvents.filter { $0.type == .training } }
     
@@ -51,10 +60,17 @@ struct EventsListView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     headerSection
                     if canAddEvent {
-                        if viewModel.isLoading && viewModel.events.isEmpty {
-                            ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
-                        } else if filteredEvents.isEmpty {
-                            emptyState
+                        if viewModel.pastNewsEventsLoadFailed {
+                            Text("Не удалось загрузить мероприятия из новостей.")
+                                .font(.subheadline)
+                                .foregroundColor(.secondary)
+                        }
+                        if filteredEvents.isEmpty {
+                            if viewModel.isLoading || viewModel.isLoadingPastNewsEvents {
+                                ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
+                            } else if !viewModel.pastNewsEventsLoadFailed {
+                                emptyState
+                            }
                         } else {
                             eventsSections
                         }
@@ -68,7 +84,7 @@ struct EventsListView: View {
                 .padding(.top, 10)
                 .padding(.bottom, 40)
             }
-            .refreshable { if canAddEvent { viewModel.fetchEvents() } }
+            .refreshable { reloadEvents() }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if canAddEvent {
@@ -93,12 +109,19 @@ struct EventsListView: View {
             .sheet(isPresented: $showingFilters) {
                 filtersSheet
             }
-            .onAppear {
-                if canAddEvent { viewModel.fetchEvents() }
+            .onAppear { reloadEvents() }
+            .onChange(of: canAddEvent) { _, _ in
+                reloadEvents()
             }
         }
     }
     
+    private func reloadEvents() {
+        guard canAddEvent else { return }
+        viewModel.fetchEvents()
+        viewModel.fetchPastNewsEvents()
+    }
+
     // MARK: - Subviews
     
     private var headerSection: some View {
@@ -131,13 +154,20 @@ struct EventsListView: View {
             .padding(.bottom, 8)
         }
         .padding(.horizontal, 20)
-        .presentationDetents([.height(350)])
+        .presentationDetents([.height(400), .large])
         .presentationDragIndicator(.visible)
         .presentationBackground(Color(.systemBackground))
     }
     
     private var filtersSection: some View {
         VStack(alignment: .leading, spacing: 10) {
+            Picker("Тип мероприятия", selection: $typeFilter) {
+                Text("Все").tag(nil as EventType?)
+                Text("Конференции").tag(EventType.conference as EventType?)
+                Text("Тренинги").tag(EventType.training as EventType?)
+            }
+            .pickerStyle(.segmented)
+
             HStack {
                 TextField("Поиск по городу", text: $cityFilter)
                     .textFieldStyle(.roundedBorder)

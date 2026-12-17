@@ -13,7 +13,7 @@ struct EventDetailView: View {
     // MARK: - Properties
     
     @ObservedObject var viewModel: EventsViewModel
-    let event: Event
+    private let initialEvent: Event
     @EnvironmentObject var authManager: AuthManager
     @Environment(\.dismiss) var dismiss
     
@@ -24,16 +24,30 @@ struct EventDetailView: View {
     @State private var fullPhoto: PhotoWrapper? = nil
     @State private var showingRoleSelection = false
     
+    init(viewModel: EventsViewModel, event: Event) {
+        self.viewModel = viewModel
+        self.initialEvent = event
+    }
+
+    private var event: Event {
+        if initialEvent.sourceNewsId != nil {
+            return viewModel.pastNewsEvents.first { $0.id == initialEvent.id } ?? initialEvent
+        }
+        return initialEvent
+    }
+
     private var eventParticipationRoles: [ParticipantRole] {
         ParticipantRole.allCases.filter { $0 != .unspecified && $0 != .graduate }
     }
     
     private var canEdit: Bool {
-        authManager.isParticipantLoggedIn || authManager.isAdminLoggedIn
+        if event.sourceNewsId != nil { return authManager.isAdminLoggedIn }
+        return authManager.isParticipantLoggedIn || authManager.isAdminLoggedIn
     }
     
     private var canDelete: Bool {
-        authManager.isAdminLoggedIn || event.authorUid == authManager.currentUserId
+        event.sourceNewsId == nil &&
+        (authManager.isAdminLoggedIn || event.authorUid == authManager.currentUserId)
     }
     
     // MARK: - Body
@@ -82,6 +96,7 @@ struct EventDetailView: View {
             Text("Это действие нельзя отменить.")
         }
         .onAppear {
+            guard event.sourceNewsId == nil else { return }
             viewModel.checkParticipated(in: event, uid: authManager.currentUserId) { result in
                 hasParticipated = result
             }
@@ -135,9 +150,11 @@ struct EventDetailView: View {
                 Image(systemName: "calendar")
                 Text(event.formattedDate)
             }
-            HStack {
-                Image(systemName: "mappin.circle")
-                Text(event.city)
+            if !event.city.isEmpty {
+                HStack {
+                    Image(systemName: "mappin.circle")
+                    Text(event.city)
+                }
             }
             HStack {
                 Image(systemName: "tag")
@@ -150,7 +167,7 @@ struct EventDetailView: View {
     
     @ViewBuilder
     private var participationButton: some View {
-        if authManager.isParticipantLoggedIn {
+        if authManager.isParticipantLoggedIn, event.sourceNewsId == nil {
             Button {
                 showingRoleSelection = true
             } label: {

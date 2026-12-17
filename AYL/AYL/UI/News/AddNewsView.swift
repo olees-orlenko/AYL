@@ -30,7 +30,11 @@ struct AddNewsView: View {
     @State private var content: String = ""
     @State private var linkUrl: String = ""
     @State private var isEvent: Bool = false
+    @State private var eventCity = ""
+    @State private var eventType: EventType = .conference
     @State private var eventDate: Date = Date().addingTimeInterval(60 * 60 * 24)
+    @State private var hasEventEndDate = false
+    @State private var eventEndDate = Date().addingTimeInterval(2 * 24 * 60 * 60)
 
     var isFormValid: Bool {
         !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
@@ -74,7 +78,35 @@ struct AddNewsView: View {
                 Section(header: Text("Push-уведомления")) {
                     Toggle("Это конференция/тренинг", isOn: $isEvent)
                     if isEvent {
-                        DatePicker("Дата и время мероприятия", selection: $eventDate, displayedComponents: [.date, .hourAndMinute])
+                        Picker("Тип мероприятия", selection: $eventType) {
+                            ForEach(EventType.allCases) { type in
+                                Text(type.displayName).tag(type)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        TextField("Город (необязательно)", text: $eventCity)
+                            .textContentType(.addressCity)
+                        DatePicker("Начало мероприятия", selection: $eventDate, displayedComponents: [.date, .hourAndMinute])
+                            .onChange(of: eventDate) { _, newStart in
+                                if hasEventEndDate {
+                                    eventEndDate = max(eventEndDate, newStart)
+                                }
+                            }
+                        Toggle("Указать окончание", isOn: $hasEventEndDate)
+                            .onChange(of: hasEventEndDate) { _, enabled in
+                                if enabled {
+                                    eventEndDate = NewsItem.defaultEventEnd(after: eventDate)
+                                }
+                            }
+                        if hasEventEndDate {
+                            DatePicker(
+                                "Окончание мероприятия", selection: $eventEndDate,
+                                in: eventDate..., displayedComponents: [.date, .hourAndMinute]
+                            )
+                        }
+                        Text("Без времени окончания новость появится в архиве после окончания дня мероприятия по Москве.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                         Text("Подписчикам сразу придёт push о новом мероприятии и ещё один — за день до даты выше.")
                             .font(.caption)
                             .foregroundColor(.gray)
@@ -190,7 +222,10 @@ struct AddNewsView: View {
                 imageUrl: url,
                 linkUrl: linkUrl.trimmingCharacters(in: .whitespacesAndNewlines),
                 isEvent: isEvent,
-                eventDate: isEvent ? eventDate : nil
+                eventDate: isEvent ? eventDate : nil,
+                eventEndDate: isEvent && hasEventEndDate ? eventEndDate : nil,
+                eventCity: isEvent ? eventCity : nil,
+                eventType: isEvent ? eventType : nil
             )
             dismiss()
         } catch {
