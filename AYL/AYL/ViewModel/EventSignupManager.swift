@@ -11,7 +11,6 @@ internal import Combine
 
 final class EventSignupManager: ObservableObject {
     
-    @Published var signedUpNewsIds: Set<String> = []
     @Published var upcomingSignups: [EventSignup] = []
     @Published var errorMessage = ""
     
@@ -19,68 +18,124 @@ final class EventSignupManager: ObservableObject {
     private var currentUid: String?
     private var currentRole: ParticipantRole = .unspecified
     
-    func load(uid: String?) {
+    func setParticipant(uid: String?) {
+        guard currentUid != uid else { return }
+        
         currentUid = uid
-        guard let uid else {
-            signedUpNewsIds = []
-            upcomingSignups = []
-            return
-        }
-        let participantRef = db.collection("participants").document(uid)
-        participantRef.getDocument { [weak self] snapshot, _ in
-            guard let self else { return }
+        currentRole = .unspecified
+        upcomingSignups = []
+        errorMessage = ""
+        
+        guard let uid else { return }
+        
+        db.collection("participants").document(uid).getDocument { [weak self] snapshot, _ in
+            guard let self, self.currentUid == uid else { return }
+            
             if let roleRaw = snapshot?.data()?["role"] as? String {
                 self.currentRole = ParticipantRole(rawValue: roleRaw) ?? .unspecified
             }
         }
-        participantRef.collection("eventSignups")
-            .order(by: "eventDate")
-            .getDocuments { [weak self] snapshot, _ in
-                guard let self, let documents = snapshot?.documents else { return }
-                self.upcomingSignups = documents.compactMap { doc -> EventSignup? in
+    }
+    
+    func load(uid: String?) {
+        setParticipant(uid: uid)
+        guard let uid else { return }
+        
+        db.collection("participants").document(uid)
+            .collection("eventSignups")
+            .getDocuments { [weak self] snapshot, error in
+                guard let self, self.currentUid == uid else { return }
+                
+                if let error {
+                    print("EventSignup: не удалось загрузить «Планирую пойти» — \(error.localizedDescription)")
+                    return
+                }
+                
+                guard let documents = snapshot?.documents else { return }
+                
+                let signups = documents.compactMap { doc -> EventSignup? in
                     let data = doc.data()
                     guard let title = data["eventTitle"] as? String,
                           let timestamp = data["eventDate"] as? Timestamp,
                           let roleRaw = data["role"] as? String,
                           let role = ParticipantRole(rawValue: roleRaw) else { return nil }
-                    return EventSignup(id: doc.documentID, newsId: doc.documentID, eventTitle: title, eventDate: timestamp.dateValue(), role: role)
+                    
+                    return EventSignup(
+                        id: doc.documentID,
+                        newsId: doc.documentID,
+                        eventTitle: title,
+                        eventDate: timestamp.dateValue(),
+                        role: role
+                    )
                 }
-                self.signedUpNewsIds = Set(documents.map { $0.documentID })
+                
+                self.upcomingSignups = signups.sorted { $0.eventDate < $1.eventDate }
             }
     }
     
-    func isSignedUp(newsId: String) -> Bool {
-        signedUpNewsIds.contains(newsId)
+    func fetchSignupStatus(uid: String, newsId: String) async throws -> Bool {
+        let snapshot = try await db.collection("participants").document(uid)
+            .collection("eventSignups").document(newsId)
+            .getDocument(source: .server)
+        return snapshot.exists
     }
     
-    func toggleSignup(newsId: String, eventTitle: String, eventDate: Date, completion: @escaping (Bool) -> Void = { _ in }) {
-        if signedUpNewsIds.contains(newsId) {
+    func toggleSignup(
+        isSignedUp: Bool,
+        newsId: String,
+        eventTitle: String,
+        eventDate: Date,
+        completion: @escaping (Bool) -> Void = { _ in }
+    ) {
+        if isSignedUp {
             cancelSignup(newsId: newsId, completion: completion)
             return
         }
+        
         guard let uid = currentUid else {
             completion(false)
             return
         }
+        
+        let role = currentRole
         let data: [String: Any] = [
             "newsId": newsId,
             "eventTitle": eventTitle,
             "eventDate": Timestamp(date: eventDate),
-            "role": currentRole.rawValue,
+            "role": role.rawValue,
             "signedUpAt": FieldValue.serverTimestamp()
         ]
-        db.collection("participants").document(uid).collection("eventSignups").document(newsId)
+        
+        db.collection("participants").document(uid)
+            .collection("eventSignups").document(newsId)
             .setData(data) { [weak self] error in
-                guard let self else { return }
+                guard let self, self.currentUid == uid else {
+                    completion(false)
+                    return
+                }
+                
                 if let error {
                     print("EventSignup: не удалось записаться на \(newsId) — \(error.localizedDescription)")
                     self.errorMessage = error.localizedDescription
                 } else {
-                    self.signedUpNewsIds.insert(newsId)
-                    self.upcomingSignups.append(EventSignup(id: newsId, newsId: newsId, eventTitle: eventTitle, eventDate: eventDate, role: self.currentRole))
+                    self.upcomingSignups.removeAll { $0.newsId == newsId }
+                    self.upcomingSignups.append(
+                        EventSignup(
+                            id: newsId,
+                            newsId: newsId,
+                            eventTitle: eventTitle,
+                            eventDate: eventDate,
+                            role: role
+                        )
+                    )
                     self.upcomingSignups.sort { $0.eventDate < $1.eventDate }
-                    CalendarManager.shared.addEvent(newsId: newsId, title: eventTitle, startDate: eventDate)
+                    CalendarManager.shared.addEvent(
+                        newsId: newsId,
+                        title: eventTitle,
+                        startDate: eventDate
+                    )
                 }
+                
                 completion(error == nil)
             }
     }
@@ -90,17 +145,23 @@ final class EventSignupManager: ObservableObject {
             completion(false)
             return
         }
-        db.collection("participants").document(uid).collection("eventSignups").document(newsId)
+        
+        db.collection("participants").document(uid)
+            .collection("eventSignups").document(newsId)
             .delete { [weak self] error in
-                guard let self else { return }
+                guard let self, self.currentUid == uid else {
+                    completion(false)
+                    return
+                }
+                
                 if let error {
                     print("EventSignup: не удалось отменить запись \(newsId) — \(error.localizedDescription)")
                     self.errorMessage = error.localizedDescription
                 } else {
-                    self.signedUpNewsIds.remove(newsId)
                     self.upcomingSignups.removeAll { $0.newsId == newsId }
                     CalendarManager.shared.removeEvent(newsId: newsId)
                 }
+                
                 completion(error == nil)
             }
     }

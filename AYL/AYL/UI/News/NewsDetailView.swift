@@ -17,6 +17,8 @@ struct NewsDetailView: View {
     @EnvironmentObject var authManager: AuthManager
     @EnvironmentObject var eventSignupManager: EventSignupManager
     @State private var isTogglingSignup = false
+    @State private var checkedSignup: (uid: String, isSignedUp: Bool)?
+    @State private var signupCheckFailedFor: String?
     @State private var showingSignupError = false
     @State private var showingComments = false
     
@@ -39,6 +41,9 @@ struct NewsDetailView: View {
                 .padding(.horizontal, 25)
                 .padding(.bottom, 30)
             }
+        }
+        .task(id: signupParticipantId) {
+            await checkSignup()
         }
         .ignoresSafeArea(edges: .top)
         .navigationBarTitleDisplayMode(.inline)
@@ -138,14 +143,21 @@ struct NewsDetailView: View {
     @ViewBuilder
     private var signupSection: some View {
         if news.isEvent, authManager.isParticipantLoggedIn, let eventDate = news.eventDate, eventDate > Date() {
-            let isSignedUp = eventSignupManager.isSignedUp(newsId: news.id)
+            let status = checkedSignup?.uid == signupParticipantId ? checkedSignup?.isSignedUp : nil
+            let isSignedUp = status == true
             VStack(alignment: .leading, spacing: 6) {
                 Button {
                     toggleSignup(eventDate: eventDate)
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: isSignedUp ? "checkmark.circle.fill" : "person.badge.plus")
-                        Text(isSignedUp ? "Мероприятие добавлено — отменить" : "Я тоже иду")
+                        if let status {
+                            Text(status ? "Мероприятие добавлено — отменить" : "Я тоже иду")
+                        } else if signupCheckFailedFor == signupParticipantId {
+                            Text("Не удалось проверить запись")
+                        } else {
+                            Text("Проверяем запись…")
+                        }
                     }
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(isSignedUp ? .minty : .white)
@@ -154,7 +166,7 @@ struct NewsDetailView: View {
                     .background(isSignedUp ? Color.minty.opacity(0.12) : Color.minty)
                     .cornerRadius(15)
                 }
-                .disabled(isTogglingSignup)
+                .disabled(isTogglingSignup || status == nil)
                 Text(news.linkUrl.isEmpty
                      ? "Это личная пометка в приложении, а не официальная запись"
                      : "Это личная пометка в приложении. Чтобы попасть на мероприятие, обязательно заполните форму по ссылке ниже («Подробнее»)")
@@ -164,11 +176,45 @@ struct NewsDetailView: View {
         }
     }
     
+    private var signupParticipantId: String? {
+        guard news.isEvent, let eventDate = news.eventDate, eventDate > Date(),
+              authManager.isParticipantLoggedIn else { return nil }
+        return authManager.currentUserId
+    }
+
+    private func checkSignup() async {
+        checkedSignup = nil
+        signupCheckFailedFor = nil
+        guard let uid = signupParticipantId else { return }
+
+        do {
+            let isSignedUp = try await eventSignupManager.fetchSignupStatus(
+                uid: uid, newsId: news.id
+            )
+            guard !Task.isCancelled, signupParticipantId == uid else { return }
+            checkedSignup = (uid, isSignedUp)
+        } catch {
+            guard !Task.isCancelled, signupParticipantId == uid else { return }
+            signupCheckFailedFor = uid
+        }
+    }
+
     private func toggleSignup(eventDate: Date) {
+        guard let checkedSignup, signupParticipantId == checkedSignup.uid else { return }
+
         isTogglingSignup = true
-        eventSignupManager.toggleSignup(newsId: news.id, eventTitle: news.title, eventDate: eventDate) { success in
+        eventSignupManager.toggleSignup(
+            isSignedUp: checkedSignup.isSignedUp,
+            newsId: news.id,
+            eventTitle: news.title,
+            eventDate: eventDate
+        ) { success in
             isTogglingSignup = false
-            if !success {
+            guard signupParticipantId == checkedSignup.uid else { return }
+
+            if success {
+                self.checkedSignup = (checkedSignup.uid, !checkedSignup.isSignedUp)
+            } else {
                 showingSignupError = true
             }
         }

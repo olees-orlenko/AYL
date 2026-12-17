@@ -45,11 +45,11 @@ struct AYLApp: App {
                 .environment(\.scenePhase, scenePhase)
                 .environmentObject(authManager)
                 .environmentObject(eventSignupManager)
-                .onChange(of: authManager.currentUserId) { _, newValue in
-                    eventSignupManager.load(uid: authManager.isParticipantLoggedIn ? newValue : nil)
-                }
-                .onChange(of: authManager.isParticipantLoggedIn) { _, isParticipant in
-                    eventSignupManager.load(uid: isParticipant ? authManager.currentUserId : nil)
+                .onChange(
+                    of: authManager.isParticipantLoggedIn ? authManager.currentUserId : nil,
+                    initial: true
+                ) { _, uid in
+                    eventSignupManager.setParticipant(uid: uid)
                 }
         }
     }

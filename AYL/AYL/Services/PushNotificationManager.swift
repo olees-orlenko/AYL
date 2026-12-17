@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import UIKit
 import UserNotifications
 import FirebaseMessaging
 import FirebaseFirestore
@@ -20,6 +21,7 @@ final class PushNotificationManager: NSObject {
     static let shared = PushNotificationManager()
     
     private let db = Firestore.firestore()
+    private var currentFCMToken: String?
     
     var isPushEnabled: Bool {
         UserDefaults.standard.object(forKey: pushEnabledDefaultsKey) as? Bool ?? false
@@ -89,7 +91,7 @@ final class PushNotificationManager: NSObject {
     
     func attachCurrentTokenToLoggedInUser() {
         guard let uid = Auth.auth().currentUser?.uid,
-              let token = Messaging.messaging().fcmToken else { return }
+              let token = currentFCMToken else { return }
         saveTokenToFirestore(token, userId: uid)
     }
 }
@@ -98,6 +100,7 @@ final class PushNotificationManager: NSObject {
 
 extension PushNotificationManager: MessagingDelegate {
     func messaging(_ messaging: Messaging, didReceiveRegistrationToken fcmToken: String?) {
+        currentFCMToken = fcmToken
         guard let fcmToken else { return }
         saveTokenToFirestore(fcmToken, userId: Auth.auth().currentUser?.uid)
         if isPushEnabled {
