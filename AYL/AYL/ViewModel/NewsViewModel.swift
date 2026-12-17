@@ -7,6 +7,7 @@
 
 import SwiftUI
 import FirebaseFirestore
+import FirebaseStorage
 internal import Combine
 
 class NewsViewModel: ObservableObject {
@@ -57,7 +58,18 @@ class NewsViewModel: ObservableObject {
     
     // MARK: - Admin Actions (Add/Delete)
     
-    func addNews(title: String, content: String, imageUrl: String, linkUrl: String, isEvent: Bool = false, eventDate: Date? = nil) {
+    func uploadNewsPhoto(_ bytes: Data, photoID: String) async throws -> String {
+        let photo = Storage.storage().reference().child("news_photos/\(photoID).jpg")
+        let metadata = StorageMetadata()
+        metadata.contentType = "image/jpeg"
+        _ = try await photo.putDataAsync(bytes, metadata: metadata)
+        return try await photo.downloadURL().absoluteString
+    }
+
+    func addNews(
+        id: String, title: String, content: String, imageUrl: String,
+        linkUrl: String, isEvent: Bool, eventDate: Date?
+    ) async throws {
         var data: [String: Any] = [
             "title": title,
             "content": content,
@@ -66,16 +78,13 @@ class NewsViewModel: ObservableObject {
             "date": FieldValue.serverTimestamp(),
             "isEvent": isEvent
         ]
+
         if isEvent, let eventDate {
             data["eventDate"] = Timestamp(date: eventDate)
         }
-        db.collection("News").addDocument(data: data) { [weak self] error in
-            if let error = error {
-                print("Ошибка при добавлении новости: \(error.localizedDescription)")
-                return
-            }
-            self?.fetchData()
-        }
+
+        try await db.collection("News").document(id).setData(data)
+        fetchData()
     }
     
     func updateNews(id: String, title: String, content: String, imageUrl: String, linkUrl: String, isEvent: Bool = false, eventDate: Date? = nil) {

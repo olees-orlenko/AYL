@@ -32,6 +32,7 @@ struct NewsCard: View {
     
     private var imageSection: some View {
         KFImage(URL(string: news.imageUrl))
+            .diskCacheExpiration(.days(30))
             .placeholder {
                 placeholderView
             }

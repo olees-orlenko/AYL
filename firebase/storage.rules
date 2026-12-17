@@ -1,6 +1,13 @@
 rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
+    match /news_photos/{fileName} {
+      allow get: if true;
+      allow create, update: if request.auth != null
+        && firestore.exists(/databases/(default)/documents/admins/$(request.auth.uid))
+        && request.resource.contentType == "image/jpeg"
+        && request.resource.size <= 5 * 1024 * 1024;
+    }
     match /participant_photos/{fileName} {
       allow read: if true;
       allow write: if request.auth != null && request.auth.uid + ".jpg" == fileName;

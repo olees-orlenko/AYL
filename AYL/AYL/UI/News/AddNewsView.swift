@@ -6,7 +6,9 @@
 //
 
 import SwiftUI
-import Kingfisher
+import PhotosUI
+import ImageIO
+import UIKit
 
 struct AddNewsView: View {
     
@@ -15,13 +17,25 @@ struct AddNewsView: View {
     @ObservedObject var viewModel: NewsViewModel
     @Environment(\.dismiss) var dismiss
     @State private var title: String = ""
-    @State private var imageUrl: String = ""
+    @State private var selectedPhoto: PhotosPickerItem?
+    @State private var photoData: Data?
+    @State private var previewImage: UIImage?
+    @State private var photoID = UUID().uuidString
+    @State private var uploadedPhotoURL: String?
+    @State private var draftID = UUID().uuidString
+    @State private var isLoadingPhoto = false
+    @State private var isSaving = false
+    @State private var showingError = false
+    @State private var errorMessage = ""
     @State private var content: String = ""
     @State private var linkUrl: String = ""
     @State private var isEvent: Bool = false
     @State private var eventDate: Date = Date().addingTimeInterval(60 * 60 * 24)
+
     var isFormValid: Bool {
-        !title.isEmpty && !imageUrl.isEmpty && !content.isEmpty
+        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        photoData != nil && !isLoadingPhoto && !isSaving
     }
     
     // MARK: - Body
@@ -30,20 +44,21 @@ struct AddNewsView: View {
         NavigationStack {
             Form {
                 Section(header: Text("Основная информация")) {
+                    PhotosPicker(selection: $selectedPhoto, matching: .images) {
+                        Label(
+                            previewImage == nil ? "Выбрать фото" : "Заменить фото",
+                            systemImage: "photo"
+                        )
+                    }
+
+                    if isLoadingPhoto {
+                        ProgressView("Загружаем фото…")
+                    }
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Заголовок новости")
                             .font(.caption)
                             .foregroundColor(.violet)
                         TextField("Введите название...", text: $title)
-                    }
-                    .padding(.vertical, 2)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Ссылка на изображение")
-                            .font(.caption)
-                            .foregroundColor(.violet)
-                        TextField("https://...", text: $imageUrl)
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
                     }
                     .padding(.vertical, 2)
                     VStack(alignment: .leading, spacing: 4) {
@@ -78,21 +93,24 @@ struct AddNewsView: View {
                             .frame(minHeight: 200)
                     }
                 }
-                if !imageUrl.isEmpty {
+                if let previewImage {
                     Section(header: Text("Предпросмотр фото")) {
-                        KFImage(URL(string: imageUrl.trimmingCharacters(in: .whitespacesAndNewlines)))
-                            .placeholder {
-                                Text("Загрузка фото или неверная ссылка...")
-                                    .font(.caption)
-                                    .foregroundColor(.gray)
-                            }
+                        Image(uiImage: previewImage)
                             .resizable()
-                            .aspectRatio(contentMode: .fill)
-                            .frame(height: 150)
-                            .cornerRadius(10)
-                            .clipped()
+                            .scaledToFit()
+                            .frame(maxHeight: 220)
+                            .accessibilityLabel("Выбранное фото новости")
                     }
                 }
+            }
+            .disabled(isSaving)
+            .task(id: selectedPhoto) {
+                await loadPhoto()
+            }
+            .alert("Не получилось", isPresented: $showingError) {
+                Button("Ок", role: .cancel) {}
+            } message: {
+                Text(errorMessage)
             }
             .navigationTitle("Добавить новость")
             .navigationBarTitleDisplayMode(.inline)
@@ -101,15 +119,83 @@ struct AddNewsView: View {
                     Button("Отмена") {
                         dismiss()
                     }
+                    .disabled(isSaving)
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("Сохранить") {
-                        viewModel.addNews(title: title, content: content, imageUrl: imageUrl, linkUrl: linkUrl, isEvent: isEvent, eventDate: isEvent ? eventDate : nil)
-                        dismiss()
+                    Button(isSaving ? "Сохраняем…" : "Сохранить") {
+                        Task { await publishNews() }
                     }
                     .disabled(!isFormValid)
                 }
             }
+        }
+        .interactiveDismissDisabled(isSaving)
+    }
+    
+    private func loadPhoto() async {
+        guard let item = selectedPhoto else { return }
+        isLoadingPhoto = true
+        defer {
+            if !Task.isCancelled { isLoadingPhoto = false }
+        }
+
+        do {
+            guard let bytes = try await item.loadTransferable(type: Data.self),
+                  let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+                  let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 1600
+                  ] as CFDictionary) else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+
+            let image = UIImage(cgImage: thumbnail)
+            guard let jpeg = image.jpegData(compressionQuality: 0.82) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            guard !Task.isCancelled else { return }
+
+            photoID = UUID().uuidString
+            photoData = jpeg
+            previewImage = image
+            uploadedPhotoURL = nil
+        } catch {
+            guard !Task.isCancelled else { return }
+            errorMessage = "Не удалось открыть выбранное фото."
+            showingError = true
+            isLoadingPhoto = false
+            selectedPhoto = nil
+        }
+    }
+
+    private func publishNews() async {
+        guard isFormValid, let photoData else { return }
+        isSaving = true
+        defer { isSaving = false }
+
+        do {
+            let url: String
+            if let uploadedPhotoURL {
+                url = uploadedPhotoURL
+            } else {
+                url = try await viewModel.uploadNewsPhoto(photoData, photoID: photoID)
+                uploadedPhotoURL = url
+            }
+
+            try await viewModel.addNews(
+                id: draftID,
+                title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+                content: content.trimmingCharacters(in: .whitespacesAndNewlines),
+                imageUrl: url,
+                linkUrl: linkUrl.trimmingCharacters(in: .whitespacesAndNewlines),
+                isEvent: isEvent,
+                eventDate: isEvent ? eventDate : nil
+            )
+            dismiss()
+        } catch {
+            errorMessage = "Не удалось опубликовать новость. " + error.localizedDescription
+            showingError = true
         }
     }
 }
