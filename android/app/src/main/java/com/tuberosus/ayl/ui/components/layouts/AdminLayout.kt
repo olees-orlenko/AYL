@@ -30,6 +30,7 @@ fun AdminLayout(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     actionTitle: String = "Сохранить",
+    canDismiss: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     Column(
@@ -47,6 +48,7 @@ fun AdminLayout(
             isAction = isAction,
             onAction = onAction,
             actionTitle = actionTitle,
+            canDismiss = canDismiss,
             onDismiss = onDismiss,
         )
         Spacer(Modifier.height(12.dp))
@@ -58,6 +60,7 @@ private fun RowButtons(
     canAction: Boolean,
     isAction: Boolean,
     actionTitle: String,
+    canDismiss: Boolean,
     onAction: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -68,6 +71,7 @@ private fun RowButtons(
 
         OutlinedButton(
             onClick = onDismiss,
+            enabled = canDismiss,
             modifier = Modifier.weight(1f)
         ) {
             Text("Отмена")

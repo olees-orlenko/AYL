@@ -1,6 +1,10 @@
 package com.tuberosus.ayl.feature.news.news_admin
 
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
@@ -8,23 +12,35 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material3.Switch
 import androidx.compose.ui.Alignment
 import com.tuberosus.ayl.feature.participant.EventDatePicker
+import com.tuberosus.ayl.feature.participant.EventEndTimePicker
+import com.tuberosus.ayl.feature.participant.EventTypeChoices
+import java.util.Calendar
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.SubcomposeAsyncImage
+import com.tuberosus.ayl.ui.components.PlaceholderImage
 import com.tuberosus.ayl.domain.model.news.News
 import com.tuberosus.ayl.ui.components.layouts.AdminLayout
 import com.tuberosus.ayl.ui.theme.AYLTheme
@@ -40,6 +56,9 @@ fun NewsAdminScreenRoot(
     val state by viewModel.state.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) viewModel.onAction(NewsAdminAction.OnPhotoSelected(uri))
+    }
 
     LaunchedEffect(newsForUpdate) {
         viewModel.onAction(
@@ -67,6 +86,7 @@ fun NewsAdminScreenRoot(
         state = state,
         isEditMode = newsForUpdate != null,
         onAction = viewModel::onAction,
+        onPickPhoto = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
         onDismiss = onDismiss,
     )
 }
@@ -76,11 +96,14 @@ fun NewsAdminScreen(
     state: NewsAdminState,
     isEditMode: Boolean,
     onAction: (NewsAdminAction) -> Unit,
+    onPickPhoto: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    var editingPhotoLink by rememberSaveable { mutableStateOf(false) }
     AdminLayout(
         canAction = state.canSave,
         isAction = state.isSaving,
+        canDismiss = !state.isSaving,
         onDismiss = {
             onDismiss()
             onAction(NewsAdminAction.OnDismiss)
@@ -109,6 +132,7 @@ fun NewsAdminScreen(
 
         OutlinedTextField(
             value = state.newsDraft.title,
+            enabled = !state.isSaving,
             onValueChange = { onAction(NewsAdminAction.OnTitleChange(it)) },
             modifier = Modifier.fillMaxWidth(),
             label = {
@@ -123,25 +147,55 @@ fun NewsAdminScreen(
             shape = RoundedCornerShape(14.dp)
         )
         Spacer(Modifier.height(8.dp))
-        OutlinedTextField(
-            value = state.newsDraft.photoUrl,
-            onValueChange = { onAction(NewsAdminAction.OnPhotoUrlChange(it)) },
-            modifier = Modifier.fillMaxWidth(),
-            label = {
-                Text(
-                    text = "Ссылка на изображение",
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+        val selectedPhoto = state.newsDraft.selectedPhoto
+        val photoModel = selectedPhoto?.uri ?: state.newsDraft.photoUrl.takeIf { it.isNotBlank() }
+        if (photoModel != null && (!editingPhotoLink || selectedPhoto != null)) {
+            SubcomposeAsyncImage(
+                model = photoModel,
+                contentDescription = "Предпросмотр фото новости",
+                modifier = Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(14.dp)),
+                contentScale = ContentScale.Crop,
+                loading = { PlaceholderImage() },
+                error = { PlaceholderImage() },
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onPickPhoto, enabled = !state.isSaving) {
+                Text(if (photoModel == null) "Выбрать фото" else "Заменить фото")
+            }
+            if (photoModel != null) {
+                TextButton(
+                    onClick = { onAction(NewsAdminAction.OnRemovePhoto) },
+                    enabled = !state.isSaving,
+                ) {
+                    Text(if (selectedPhoto == null) "Убрать фото" else "Снять выбор")
+                }
+            }
+        }
+        if (selectedPhoto == null) {
+            if (editingPhotoLink) {
+                OutlinedTextField(
+                    value = state.newsDraft.photoUrl,
+                    onValueChange = { onAction(NewsAdminAction.OnPhotoUrlChange(it)) },
+                    label = { Text("Ссылка на изображение") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    singleLine = true,
+                    enabled = !state.isSaving,
+                    modifier = Modifier.fillMaxWidth(),
                 )
-            },
-            placeholder = { Text("https://...") },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-            singleLine = true,
-            shape = RoundedCornerShape(14.dp)
-        )
+                TextButton(onClick = { editingPhotoLink = false }, enabled = !state.isSaving) {
+                    Text("Готово")
+                }
+            } else {
+                TextButton(onClick = { editingPhotoLink = true }, enabled = !state.isSaving) {
+                    Text("Указать ссылку на фото")
+                }
+            }
+        }
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(
             value = state.newsDraft.sourceUrl,
+            enabled = !state.isSaving,
             onValueChange = { onAction(NewsAdminAction.OnSourceUrlChange(it)) },
             modifier = Modifier.fillMaxWidth(),
             label = {
@@ -170,9 +224,44 @@ fun NewsAdminScreen(
                 onCheckedChange = { onAction(NewsAdminAction.OnEventToggle(it)) }
             )
         }
-        if (state.newsDraft.isEvent && !state.isSaving) {
-            EventDatePicker("Дата мероприятия", state.newsDraft.eventDate) {
-                onAction(NewsAdminAction.OnEventDateChange(it))
+        if (state.newsDraft.isEvent) {
+            EventTypeChoices(
+                selected = state.newsDraft.eventType,
+                onSelect = { if (it != null) onAction(NewsAdminAction.OnEventTypeChange(it)) },
+                enabled = !state.isSaving,
+            )
+            OutlinedTextField(
+                value = state.newsDraft.eventCity,
+                onValueChange = { onAction(NewsAdminAction.OnEventCityChange(it)) },
+                label = { Text("Город (необязательно)") },
+                singleLine = true,
+                enabled = !state.isSaving,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (!state.isSaving) {
+                val start = state.newsDraft.eventDate
+                val end = state.newsDraft.eventEndDate
+                EventDatePicker("Дата начала", start) {
+                    onAction(NewsAdminAction.OnEventDateChange(it))
+                }
+                EventDatePicker("Дата окончания (необязательно)", end) { selectedDate ->
+                    val endOfDay = Calendar.getInstance().apply {
+                        timeInMillis = selectedDate
+                        add(Calendar.DAY_OF_MONTH, 1)
+                    }.timeInMillis - 1
+                    onAction(NewsAdminAction.OnEventEndDateChange(endOfDay))
+                }
+                if (end != null) {
+                    EventEndTimePicker(end) {
+                        onAction(NewsAdminAction.OnEventEndDateChange(it))
+                    }
+                    TextButton(onClick = { onAction(NewsAdminAction.OnEventEndDateChange(null)) }) {
+                        Text("Очистить дату окончания")
+                    }
+                    if (start != null && end < start) {
+                        Text("Окончание должно быть после начала", color = MaterialTheme.colorScheme.error)
+                    }
+                }
             }
         }
         Text(
@@ -194,6 +283,7 @@ fun NewsAdminScreen(
 
         OutlinedTextField(
             value = state.newsDraft.newsText,
+            enabled = !state.isSaving,
             onValueChange = { onAction(NewsAdminAction.OnNewsTextChange(it)) },
             modifier = Modifier
                 .fillMaxWidth()
@@ -219,6 +309,7 @@ private fun NewsAdminScreenPreview() {
             state = NewsAdminState(),
             isEditMode = true,
             onAction = {},
+            onPickPhoto = {},
             onDismiss = {}
         )
     }

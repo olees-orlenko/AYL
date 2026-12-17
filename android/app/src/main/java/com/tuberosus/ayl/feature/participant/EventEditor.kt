@@ -2,6 +2,7 @@ package com.tuberosus.ayl.feature.participant
 
 import androidx.compose.runtime.mutableLongStateOf
 import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import android.content.res.Configuration
 import android.view.ContextThemeWrapper
 import android.net.Uri
@@ -34,7 +35,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.google.firebase.Timestamp
-import com.google.firebase.firestore.DocumentSnapshot
+import com.tuberosus.ayl.domain.model.events.EventType
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
@@ -86,21 +87,43 @@ internal fun EventDatePicker(label: String, time: Long?, onPicked: (Long) -> Uni
 }
 
 @Composable
-internal fun EventEditor(uid: String, event: DocumentSnapshot?, onClose: () -> Unit, onSaved: () -> Unit) {
+internal fun EventEndTimePicker(time: Long, onPicked: (Long) -> Unit) {
+    val context = LocalContext.current
+    val format = remember { SimpleDateFormat("HH:mm", Locale.forLanguageTag("ru-RU")) }
+    TextButton(onClick = {
+        val current = Calendar.getInstance().apply { timeInMillis = time }
+        TimePickerDialog(
+            context,
+            { _, hour, minute ->
+                current.set(Calendar.HOUR_OF_DAY, hour)
+                current.set(Calendar.MINUTE, minute)
+                current.set(Calendar.SECOND, 0)
+                current.set(Calendar.MILLISECOND, 0)
+                onPicked(current.timeInMillis)
+            },
+            current.get(Calendar.HOUR_OF_DAY), current.get(Calendar.MINUTE), true
+        ).show()
+    }) {
+        Text("Время окончания: ${format.format(Date(time))}")
+    }
+}
+
+@Composable
+internal fun EventEditor(uid: String, event: ArchiveEvent?, onClose: () -> Unit, onSaved: () -> Unit) {
     val key = event?.id
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val db = remember { FirebaseFirestore.getInstance() }
     val id = rememberSaveable(key) { event?.id ?: db.collection("Events").document().id }
-    var title by rememberSaveable(key) { mutableStateOf(event?.getString("title").orEmpty()) }
-    var city by rememberSaveable(key) { mutableStateOf(event?.getString("city").orEmpty()) }
-    var date by rememberSaveable(key) { mutableLongStateOf(event?.getDate("eventDate")?.time ?: System.currentTimeMillis()) }
-    var type by rememberSaveable(key) { mutableStateOf(event?.getString("type") ?: "conference") }
-    var people by remember(key) { mutableStateOf(eventPeopleFields.mapValues { (field, _) -> event?.getString(field).orEmpty() }) }
+    var title by rememberSaveable(key) { mutableStateOf(event?.title.orEmpty()) }
+    var city by rememberSaveable(key) { mutableStateOf(event?.city.orEmpty()) }
+    var date by rememberSaveable(key) { mutableLongStateOf(event?.date ?: System.currentTimeMillis()) }
+    var type by rememberSaveable(key) { mutableStateOf(event?.type ?: EventType.CONFERENCE) }
+    var people by remember(key) { mutableStateOf(eventPeopleFields.mapValues { (field, _) -> event?.people?.get(field).orEmpty() }) }
     var cover by remember(key) { mutableStateOf<Uri?>(null) }
     var photos by remember(key) { mutableStateOf<List<Pair<Uri, String>>>(emptyList()) }
     var existingPhotos by remember(key) {
-        mutableStateOf((event?.get("photoUrls") as? List<*>)?.filterIsInstance<String>().orEmpty())
+        mutableStateOf(event?.photoUrls.orEmpty())
     }
     var saving by remember(key) { mutableStateOf(false) }
     var failed by remember(key) { mutableStateOf(false) }
@@ -112,13 +135,11 @@ internal fun EventEditor(uid: String, event: DocumentSnapshot?, onClose: () -> U
     BackHandler { if (!saving) onClose() }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        TextButton(enabled = !saving, onClick = { type = if (type == "conference") "training" else "conference" }) {
-            Text(if (type == "conference") "Тип: конференция" else "Тип: тренинг")
-        }
+        EventTypeChoices(type, onSelect = { if (it != null) type = it }, enabled = !saving)
         if (!saving) EventDatePicker("Дата", date) { date = it }
         OutlinedTextField(city, { city = it }, enabled = !saving, label = { Text("Город") })
         OutlinedTextField(title, { title = it }, enabled = !saving, label = { Text("Название (необязательно)") })
-        val coverModel = cover ?: event?.getString("imageUrl")
+        val coverModel = cover ?: event?.imageUrl
         if (coverModel != null) {
             AsyncImage(coverModel, "Обложка мероприятия", modifier = Modifier.fillMaxWidth())
         }
@@ -140,7 +161,7 @@ internal fun EventEditor(uid: String, event: DocumentSnapshot?, onClose: () -> U
             }
         }
         TextButton(enabled = !saving, onClick = { photoPicker.launch("image/*") }) { Text("Добавить фотографии") }
-        Button(enabled = !saving && city.isNotBlank(), onClick = {
+        Button(enabled = !saving && (event?.sourceNewsId != null || city.isNotBlank()), onClick = {
             saving = true
             failed = false
             scope.launch {
@@ -149,14 +170,25 @@ internal fun EventEditor(uid: String, event: DocumentSnapshot?, onClose: () -> U
                         uploadJpeg(context, uri, "event_photos/$id/$fileId.jpg")
                     }
                     val fields = mutableMapOf<String, Any>(
-                        "type" to type, "title" to title.trim(), "city" to city.trim(),
-                        "eventDate" to Timestamp(Date(date)), "photoUrls" to (existingPhotos + uploaded),
-                        (if (event == null) "createdAt" else "updatedAt") to FieldValue.serverTimestamp()
+                        "title" to title.trim(),
+                        "eventDate" to Timestamp(Date(date)),
+                        "photoUrls" to (existingPhotos + uploaded),
                     )
                     fields.putAll(people.mapValues { it.value.trim() })
-                    if (event == null) fields["authorUid"] = uid
                     cover?.let { fields["imageUrl"] = uploadJpeg(context, it, "event_covers/$id.jpg") }
-                    db.collection("Events").document(id).set(fields, SetOptions.merge()).await()
+                    val sourceNewsId = event?.sourceNewsId
+                    if (sourceNewsId != null) {
+                        val updates = fields.mapKeys { (field, _) -> "archiveDetails.$field" }.toMutableMap()
+                        updates["eventType"] = type.firestoreValue
+                        updates["eventCity"] = city.trim().takeIf { it.isNotEmpty() } ?: FieldValue.delete()
+                        db.collection("News").document(sourceNewsId).update(updates).await()
+                    } else {
+                        fields["type"] = type.firestoreValue
+                        fields["city"] = city.trim()
+                        fields[if (event == null) "createdAt" else "updatedAt"] = FieldValue.serverTimestamp()
+                        if (event == null) fields["authorUid"] = uid
+                        db.collection("Events").document(id).set(fields, SetOptions.merge()).await()
+                    }
                     onSaved()
                 } catch (e: CancellationException) {
                     throw e
@@ -173,8 +205,9 @@ internal fun EventEditor(uid: String, event: DocumentSnapshot?, onClose: () -> U
 }
 
 @Composable
-internal fun DeleteEvent(uid: String, event: DocumentSnapshot, isAdmin: Boolean, onDeleted: () -> Unit) {
-    if (event.getString("authorUid") == uid || isAdmin) {
+internal fun DeleteEvent(uid: String, event: ArchiveEvent, isAdmin: Boolean, onDeleted: () -> Unit) {
+    if (event.sourceNewsId == null && (event.authorUid == uid || isAdmin)) {
+        val db = remember { FirebaseFirestore.getInstance() }
         var confirm by remember(event.id) { mutableStateOf(false) }
         var deleting by remember(event.id) { mutableStateOf(false) }
         var failed by remember(event.id) { mutableStateOf(false) }
@@ -201,7 +234,7 @@ internal fun DeleteEvent(uid: String, event: DocumentSnapshot, isAdmin: Boolean,
                         failed = false
                         scope.launch {
                             try {
-                                event.reference.delete().await()
+                                db.collection("Events").document(event.id).delete().await()
                                 onDeleted()
                             } catch (e: CancellationException) {
                                 throw e

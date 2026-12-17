@@ -9,4 +9,7 @@ data class News(
     val linkUrl: String,
     val isEvent: Boolean = false,
     val eventDate: Long? = null,
+    val eventEndDate: Long? = null,
+    val eventCity: String? = null,
+    val eventType: String? = null,
 )

@@ -18,4 +18,7 @@ class NewsDto(
     @set:PropertyName("isEvent")
     var isEvent: Boolean = false,
     val eventDate: Timestamp? = null,
+    val eventEndDate: Timestamp? = null,
+    val eventCity: String? = null,
+    val eventType: String? = null,
 ) : FirestoreDocument

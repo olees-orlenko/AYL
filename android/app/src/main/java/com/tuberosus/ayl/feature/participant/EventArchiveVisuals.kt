@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -40,7 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.SubcomposeAsyncImage
-import com.google.firebase.firestore.DocumentSnapshot
+import com.tuberosus.ayl.domain.model.events.EventType
 import com.tuberosus.ayl.R
 import com.tuberosus.ayl.ui.components.PlaceholderImage
 import com.tuberosus.ayl.ui.components.TitleWithUnderline
@@ -48,28 +51,28 @@ import com.tuberosus.ayl.ui.components.layouts.FullScreenImageGallery
 import com.tuberosus.ayl.ui.theme.Blue
 import com.tuberosus.ayl.ui.theme.Green
 import com.tuberosus.ayl.ui.theme.Pink
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 
 @Composable
 internal fun EventArchiveList(
-    events: List<DocumentSnapshot>, city: String, from: Long?, to: Long?,
+    events: List<ArchiveEvent>, city: String, type: EventType?, from: Long?, to: Long?,
+    newsLoadFailed: Boolean, onRetry: () -> Unit,
     onBack: () -> Unit, onFilters: () -> Unit, onAdd: () -> Unit, onSelected: (String) -> Unit
 ) {
     val endExclusive = to?.let { end ->
         Calendar.getInstance().apply { timeInMillis = end; add(Calendar.DAY_OF_MONTH, 1) }.timeInMillis
     }
-    val matching = events.filter { item ->
-        val date = item.getDate("eventDate")?.time
-        item.getString("city").orEmpty().contains(city.trim(), ignoreCase = true) &&
-            (from == null || date != null && date >= from) &&
-            (endExclusive == null || date != null && date < endExclusive)
-    }
+    val matching = events.filter { it.matches(city, type, from, endExclusive) }
+    val hasFilters = city.isNotBlank() || type != null || from != null || to != null
 
     Column(Modifier.fillMaxSize()) {
         ArchiveToolbar(onBack = onBack) {
             IconButton(onClick = onFilters) {
-                Icon(painterResource(R.drawable.ic_event_filter), contentDescription = "Фильтры", tint = Blue)
+                Icon(painterResource(R.drawable.ic_event_filter), contentDescription = "Фильтры",
+                    tint = if (hasFilters) Green else Blue)
             }
             IconButton(onClick = onAdd) {
                 Icon(painterResource(R.drawable.ic_add_circle), contentDescription = "Добавить мероприятие", tint = Blue)
@@ -81,11 +84,19 @@ internal fun EventArchiveList(
             verticalArrangement = Arrangement.spacedBy(15.dp)
         ) {
             item { TitleWithUnderline("Прошедшие мероприятия") }
-            if (matching.isEmpty()) item { Text("Мероприятий по заданным условиям не найдено") }
-            for ((type, heading) in listOf("conference" to "Конференции", "training" to "Тренинги")) {
-                val group = matching.filter { it.getString("type") == type }
+            if (newsLoadFailed) {
+                item {
+                    Text("Не удалось загрузить мероприятия из новостей", color = MaterialTheme.colorScheme.error)
+                    TextButton(onClick = onRetry) { Text("Повторить") }
+                }
+            }
+            if (matching.isEmpty() && !newsLoadFailed) {
+                item { Text("Мероприятий по заданным условиям не найдено") }
+            }
+            for ((eventType, heading) in listOf(EventType.CONFERENCE to "Конференции", EventType.TRAINING to "Тренинги")) {
+                val group = matching.filter { it.type == eventType }
                 if (group.isEmpty()) continue
-                item(key = "heading/$type") {
+                item(key = "heading/${eventType.firestoreValue}") {
                     Text(heading, color = Pink, fontWeight = FontWeight.SemiBold,
                         style = MaterialTheme.typography.headlineSmall)
                 }
@@ -100,6 +111,7 @@ internal fun EventArchiveList(
 @Composable
 internal fun EventArchiveFilters(
     city: String, onCity: (String) -> Unit,
+    type: EventType?, onType: (EventType?) -> Unit,
     from: Long?, onFrom: (Long) -> Unit, to: Long?, onTo: (Long) -> Unit,
     onReset: () -> Unit, onClose: () -> Unit
 ) {
@@ -107,7 +119,11 @@ internal fun EventArchiveFilters(
         onDismissRequest = onClose,
         title = { Text("Фильтры") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                EventTypeChoices(type, onType, includeAll = true)
                 OutlinedTextField(city, onCity, label = { Text("Город") }, singleLine = true)
                 EventDatePicker("Дата с", from, onFrom)
                 EventDatePicker("Дата по", to, onTo)
@@ -118,8 +134,36 @@ internal fun EventArchiveFilters(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ArchiveEventCard(event: DocumentSnapshot, onClick: () -> Unit) {
+internal fun EventTypeChoices(
+    selected: EventType?,
+    onSelect: (EventType?) -> Unit,
+    includeAll: Boolean = false,
+    enabled: Boolean = true,
+) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (includeAll) {
+            FilterChip(selected = selected == null, onClick = { onSelect(null) },
+                enabled = enabled, label = { Text("Все") })
+        }
+        for (type in EventType.entries) {
+            val label = if (!includeAll) type.displayName else when (type) {
+                EventType.CONFERENCE -> "Конференции"
+                EventType.TRAINING -> "Тренинги"
+            }
+            FilterChip(selected = type == selected, onClick = { onSelect(type) },
+                enabled = enabled, label = { Text(label) })
+        }
+    }
+}
+
+private fun eventDate(event: ArchiveEvent): String = event.date?.let {
+    SimpleDateFormat("d MMMM yyyy", Locale.forLanguageTag("ru-RU")).format(Date(it))
+}.orEmpty()
+
+@Composable
+private fun ArchiveEventCard(event: ArchiveEvent, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Surface(
         onClick = onClick,
@@ -127,12 +171,12 @@ private fun ArchiveEventCard(event: DocumentSnapshot, onClick: () -> Unit) {
         shape = RoundedCornerShape(20.dp), color = colors.surface, shadowElevation = 6.dp
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            EventCover(event.getString("imageUrl"), Modifier.fillMaxWidth().height(200.dp)
+            EventCover(event.imageUrl, Modifier.fillMaxWidth().height(200.dp)
                 .clip(RoundedCornerShape(15.dp)))
-            Text(eventTitle(event).uppercase(Locale.forLanguageTag("ru-RU")),
+            Text(event.displayTitle.uppercase(Locale.forLanguageTag("ru-RU")),
                 fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(event.getString("city").orEmpty(), color = colors.onSurfaceVariant)
+            if (event.city.isNotBlank()) Text(event.city, color = colors.onSurfaceVariant)
             Row(modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(eventDate(event), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
@@ -145,11 +189,11 @@ private fun ArchiveEventCard(event: DocumentSnapshot, onClick: () -> Unit) {
 
 @Composable
 internal fun EventArchiveDetail(
-    event: DocumentSnapshot, onBack: () -> Unit, onEdit: () -> Unit, canDelete: Boolean,
+    event: ArchiveEvent, onBack: () -> Unit, onEdit: () -> Unit, canEdit: Boolean, canDelete: Boolean,
     deleteControl: @Composable () -> Unit, participation: @Composable () -> Unit
 ) {
-    val cover = event.getString("imageUrl")?.takeIf { it.isNotBlank() }
-    val gallery = (event.get("photoUrls") as? List<*>).orEmpty().filterIsInstance<String>().filter { it.isNotBlank() }
+    val cover = event.imageUrl?.takeIf { it.isNotBlank() }
+    val gallery = event.photoUrls.filter { it.isNotBlank() }
     val photos = (listOfNotNull(cover) + gallery).distinct()
     var activePhoto by rememberSaveable(event.id) { mutableStateOf<String?>(null) }
     val index = activePhoto?.let(photos::indexOf) ?: -1
@@ -164,16 +208,15 @@ internal fun EventArchiveDetail(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 25.dp, vertical = 22.dp),
                 verticalArrangement = Arrangement.spacedBy(15.dp)
             ) {
-                TitleWithUnderline(eventTitle(event).uppercase(Locale.forLanguageTag("ru-RU")))
+                TitleWithUnderline(event.displayTitle.uppercase(Locale.forLanguageTag("ru-RU")))
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     ArchiveMetadata(R.drawable.ic_calendar, eventDate(event))
-                    ArchiveMetadata(R.drawable.ic_distance, event.getString("city").orEmpty())
-                    ArchiveMetadata(R.drawable.ic_event_tag,
-                        if (event.getString("type") == "conference") "Конференция" else "Тренинг")
+                    ArchiveMetadata(R.drawable.ic_distance, event.city)
+                    ArchiveMetadata(R.drawable.ic_event_tag, event.type.displayName)
                 }
                 participation()
                 val participants = eventPeopleFields.mapNotNull { (field, label) ->
-                    event.getString(field)?.takeIf { it.isNotBlank() }?.let { label to it }
+                    event.people[field]?.takeIf { it.isNotBlank() }?.let { label to it }
                 }
                 if (participants.isNotEmpty()) {
                     ProfileSectionTitle("Участники")
@@ -196,8 +239,10 @@ internal fun EventArchiveDetail(
             }
         }
         ArchiveToolbar(onBack = onBack) {
-            IconButton(onClick = onEdit) {
-                Icon(painterResource(R.drawable.ic_edit), contentDescription = "Редактировать мероприятие", tint = Blue)
+            if (canEdit) {
+                IconButton(onClick = onEdit) {
+                    Icon(painterResource(R.drawable.ic_edit), contentDescription = "Редактировать мероприятие", tint = Blue)
+                }
             }
             if (canDelete) deleteControl()
         }

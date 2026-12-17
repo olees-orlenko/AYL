@@ -21,10 +21,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.google.firebase.firestore.DocumentSnapshot
+import com.tuberosus.ayl.domain.model.events.EventType
 import com.tuberosus.ayl.ui.components.layouts.TopBarWithBackLayout
-import java.text.SimpleDateFormat
-import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -36,6 +34,7 @@ internal fun PastEventsScreen(isAdmin: Boolean, onBack: () -> Unit, onAccount: (
     var editing by rememberSaveable(uid) { mutableStateOf(false) }
     var filtersOpen by rememberSaveable(uid) { mutableStateOf(false) }
     var city by rememberSaveable(uid) { mutableStateOf("") }
+    var type by rememberSaveable(uid) { mutableStateOf<EventType?>(null) }
     var from by rememberSaveable(uid) { mutableStateOf<Long?>(null) }
     var to by rememberSaveable(uid) { mutableStateOf<Long?>(null) }
     var version by remember(uid) { mutableIntStateOf(0) }
@@ -47,8 +46,8 @@ internal fun PastEventsScreen(isAdmin: Boolean, onBack: () -> Unit, onAccount: (
         }
         return
     }
-    RemoteContent("$accountId/$version", "Не удалось загрузить мероприятия", data::events) { docs ->
-        val selected = docs.firstOrNull { it.id == selectedId }
+    RemoteContent("$accountId/$version", "Не удалось загрузить мероприятия", data::events) { archive ->
+        val selected = archive.events.firstOrNull { it.id == selectedId }
         when {
             editing && (selectedId == null || selected != null) -> {
                 TopBarWithBackLayout(
@@ -62,33 +61,28 @@ internal fun PastEventsScreen(isAdmin: Boolean, onBack: () -> Unit, onAccount: (
                 }
             }
             selected == null -> EventArchiveList(
-                events = docs, city = city, from = from, to = to, onBack = onBack,
+                events = archive.events, city = city, type = type, from = from, to = to,
+                newsLoadFailed = archive.newsLoadFailed, onRetry = { version++ }, onBack = onBack,
                 onFilters = { filtersOpen = true }, onAdd = { selectedId = null; editing = true },
                 onSelected = { selectedId = it }
             )
             else -> EventArchiveDetail(
                 event = selected, onBack = { selectedId = null }, onEdit = { editing = true },
-                canDelete = selected.getString("authorUid") == accountId || isAdmin,
+                canEdit = selected.sourceNewsId == null || isAdmin,
+                canDelete = selected.sourceNewsId == null && (selected.authorUid == accountId || isAdmin),
                 deleteControl = { DeleteEvent(accountId, selected, isAdmin) { selectedId = null; version++ } },
-                participation = { MarkParticipation(data, accountId, selected) }
+                participation = {
+                    if (selected.sourceNewsId == null) MarkParticipation(data, accountId, selected)
+                }
             )
         }
     }
     if (filtersOpen) EventArchiveFilters(
-        city = city, onCity = { city = it }, from = from, onFrom = { from = it }, to = to, onTo = { to = it },
-        onReset = { city = ""; from = null; to = null }, onClose = { filtersOpen = false }
+        city = city, onCity = { city = it }, type = type, onType = { type = it },
+        from = from, onFrom = { from = it }, to = to, onTo = { to = it },
+        onReset = { city = ""; type = null; from = null; to = null }, onClose = { filtersOpen = false }
     )
 }
-
-internal fun eventTitle(event: DocumentSnapshot): String =
-    event.getString("title")?.takeIf { it.isNotBlank() } ?: run {
-        val type = if (event.getString("type") == "conference") "Конференция" else "Тренинг"
-        "$type — ${event.getString("city").orEmpty()}"
-    }
-
-internal fun eventDate(event: DocumentSnapshot): String = event.getDate("eventDate")?.let {
-    SimpleDateFormat("d MMMM yyyy", Locale.forLanguageTag("ru-RU")).format(it)
-}.orEmpty()
 
 @Composable
 internal fun QuizScreen(isAdmin: Boolean, onBack: () -> Unit, onAccount: () -> Unit) {
@@ -190,7 +184,7 @@ private fun SignInPrompt(onAccount: () -> Unit, message: String) {
 }
 
 @Composable
-private fun MarkParticipation(data: ParticipantData, uid: String, event: DocumentSnapshot) {
+private fun MarkParticipation(data: ParticipantData, uid: String, event: ArchiveEvent) {
     val scope = rememberCoroutineScope()
     var chooseRole by remember(event.id) { mutableStateOf(false) }
     var busy by remember(event.id) { mutableStateOf(false) }
@@ -224,7 +218,7 @@ private fun MarkParticipation(data: ParticipantData, uid: String, event: Documen
                             failed = false
                             scope.launch {
                                 try {
-                                    data.markParticipation(uid, event, eventTitle(event), role)
+                                    data.markParticipation(uid, event, role)
                                     saved = true
                                 } catch (e: CancellationException) {
                                     throw e

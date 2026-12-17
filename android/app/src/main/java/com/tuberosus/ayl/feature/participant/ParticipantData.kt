@@ -6,7 +6,10 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthUserCollisionException
 import com.google.firebase.functions.FirebaseFunctions
 import java.util.Date
-import com.google.firebase.firestore.DocumentReference
+import com.tuberosus.ayl.domain.model.events.EventType
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FieldValue
@@ -130,22 +133,38 @@ internal class ParticipantData(
     suspend fun hasParticipation(uid: String, eventId: String): Boolean =
         participation(uid, eventId).get().await().exists()
 
-    suspend fun markParticipation(uid: String, event: DocumentSnapshot, title: String, role: String) {
-        val eventDate = event.getTimestamp("eventDate") ?: error("У мероприятия нет даты")
+    suspend fun markParticipation(uid: String, event: ArchiveEvent, role: String) {
+        val eventDate = event.date?.let { Timestamp(Date(it)) } ?: error("У мероприятия нет даты")
         val ref = participation(uid, event.id)
         db.runTransaction { transaction ->
             if (!transaction.get(ref).exists()) transaction.set(ref, mapOf(
-                "eventTitle" to title, "eventDate" to eventDate, "role" to role,
+                "eventTitle" to event.displayTitle, "eventDate" to eventDate, "role" to role,
                 "newsId" to event.id, "createdAt" to FieldValue.serverTimestamp()
             ))
         }.await()
     }
 
-    suspend fun blockInComments(uid: String, blockedUid: String, name: String, commentToDelete: DocumentReference?) {
-        val profile = db.collection("participants").document(uid)
-        val batch = db.batch().set(profile, mapOf("blockedUsers" to mapOf(blockedUid to name)), SetOptions.merge())
-        if (commentToDelete != null) batch.delete(commentToDelete)
-        batch.commit().await()
+    suspend fun blockInComments(uid: String, blockedUid: String, name: String) {
+        db.collection("participants").document(uid)
+            .set(mapOf("blockedUsers" to mapOf(blockedUid to name)), SetOptions.merge()).await()
+    }
+
+    suspend fun banAuthorAndDeleteComments(authorUid: String) {
+        require(authorUid.isNotBlank() && '/' !in authorUid && authorUid != currentUid)
+        FirebaseFunctions.getInstance().getHttpsCallable("banParticipant")
+            .call(mapOf("uid" to authorUid)).await()
+        try {
+            deleteBannedAuthorComments(authorUid)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            throw BannedAuthorCleanupException(error)
+        }
+    }
+
+    suspend fun deleteBannedAuthorComments(authorUid: String) {
+        FirebaseFunctions.getInstance().getHttpsCallable("deleteBannedAuthorComments")
+            .call(mapOf("uid" to authorUid)).await()
     }
 
     suspend fun unblock(uid: String, blockedUid: String) {
@@ -153,8 +172,64 @@ internal class ParticipantData(
             .update(FieldPath.of("blockedUsers", blockedUid), FieldValue.delete()).await()
     }
 
-    suspend fun events(): List<DocumentSnapshot> = db.collection("Events")
-        .orderBy("eventDate", Query.Direction.DESCENDING).limit(300).get().await().documents
+    suspend fun events(): EventArchive = coroutineScope {
+        val now = System.currentTimeMillis()
+        val manualLoad = async {
+            db.collection("Events").orderBy("eventDate", Query.Direction.DESCENDING)
+                .limit(300).get().await().documents.mapNotNull(::manualEvent)
+        }
+        val newsLoad = async {
+            try {
+                db.collection("News")
+                    .whereEqualTo("isEvent", true)
+                    .whereLessThanOrEqualTo("eventDate", Timestamp(Date(now)))
+                    .orderBy("eventDate")
+                    .get().await().documents.mapNotNull { archivedNewsEvent(it, now) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w("EventArchive", "Unable to load archived news events", e)
+                null
+            }
+        }
+        val manualEvents = manualLoad.await()
+        val newsEvents = newsLoad.await()
+        EventArchive(
+            events = (manualEvents + newsEvents.orEmpty()).sortedByDescending { it.date },
+            newsLoadFailed = newsEvents == null,
+        )
+    }
+
+    private fun manualEvent(doc: DocumentSnapshot): ArchiveEvent? {
+        val type = EventType.fromFirestore(doc.getString("type")) ?: return null
+        return ArchiveEvent(
+            id = doc.id,
+            type = type,
+            title = doc.getString("title").orEmpty(),
+            city = doc.getString("city").orEmpty(),
+            date = doc.getDate("eventDate")?.time,
+            imageUrl = doc.getString("imageUrl"),
+            people = eventPeopleFields.keys.associateWith { doc.getString(it).orEmpty() },
+            photoUrls = (doc.get("photoUrls") as? List<*>).orEmpty().filterIsInstance<String>(),
+            authorUid = doc.getString("authorUid"),
+        )
+    }
+
+    private fun archivedNewsEvent(doc: DocumentSnapshot, now: Long): ArchiveEvent? {
+        val start = doc.getDate("eventDate")?.time ?: return null
+        if (archiveEndDate(start, doc.getDate("eventEndDate")?.time) > now) return null
+        return ArchiveEvent(
+            id = "news-${doc.id}",
+            type = EventType.fromFirestore(doc.getString("eventType")) ?: EventType.CONFERENCE,
+            title = doc.getString("archiveDetails.title").orEmpty(),
+            city = doc.getString("eventCity").orEmpty(),
+            date = doc.getDate("archiveDetails.eventDate")?.time ?: start,
+            imageUrl = doc.getString("archiveDetails.imageUrl") ?: doc.getString("imageUrl"),
+            people = eventPeopleFields.keys.associateWith { doc.getString("archiveDetails.$it").orEmpty() },
+            photoUrls = (doc.get("archiveDetails.photoUrls") as? List<*>).orEmpty().filterIsInstance<String>(),
+            sourceNewsId = doc.id,
+        )
+    }
 
     suspend fun questions(): List<QuizQuestion> = db.collection("QuizQuestions")
         .orderBy("createdAt").get().await().documents.mapNotNull { doc ->
@@ -196,3 +271,8 @@ internal class ParticipantData(
 }
 
 internal data class QuizQuestion(val text: String, val options: List<String>, val correctIndex: Int)
+
+internal class BannedAuthorCleanupException(cause: Exception) : Exception(
+    "Аккаунт заблокирован. Повторите удаление комментариев и жалоб в разделе «Заблокированные вами».",
+    cause,
+)
